@@ -66,3 +66,54 @@ def test_ranking_orders_best_first_and_unscored_last():
     empty = {"id": "c", "company": "C", "title": "T"}
     ranked = rank_postings([empty, hard, easy], RESUME)
     assert [a["posting_id"] for a in ranked] == ["a", "b", "c"]
+
+
+# --------------------------------------------------------------------------
+# More coverage: labels, ties, older posting formats, preferred-only postings
+# --------------------------------------------------------------------------
+import pytest  # noqa: E402
+
+from backend.gap_analysis import score_label  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "score, label",
+    [(100, "Excellent match"), (85, "Excellent match"), (84, "Strong match"), (70, "Strong match"),
+     (69, "Partial match"), (50, "Partial match"), (49, "Stretch"), (0, "Stretch"), (None, "Not enough detail")],
+)
+def test_score_label_boundaries(score, label):
+    assert score_label(score) == label
+
+
+def test_equal_scores_are_ordered_by_company_name():
+    zeta = {"id": "z", "company": "Zeta", "title": "T", "required_skills": ["python"]}
+    alpha = {"id": "a", "company": "Alpha", "title": "T", "required_skills": ["python"]}
+    assert [a["posting_id"] for a in rank_postings([zeta, alpha], RESUME)] == ["a", "z"]
+
+
+def test_posting_with_only_preferred_skills_is_still_scored():
+    posting = {"id": "p", "company": "P", "title": "T", "required_skills": [], "preferred_skills": ["python"]}
+    analysis = analyze_posting(posting, RESUME)
+    assert analysis["score"] == 100
+    assert analysis["requirements"][0]["importance"] == "preferred"
+
+
+def test_postings_from_the_first_parser_version_use_skills_mentioned_as_required():
+    analysis = analyze_posting({"id": "old", "company": "O", "title": "T", "skills_mentioned": ["python", "rust"]}, RESUME)
+    assert {r["requirement"]: r["importance"] for r in analysis["requirements"]} == {
+        "python": "required",
+        "rust": "required",
+    }
+    assert analysis["score"] == 50
+
+
+def test_required_gaps_are_listed_before_preferred_ones():
+    posting = {"id": "o", "company": "O", "title": "T", "required_skills": ["python"], "preferred_skills": ["rust"]}
+    order = [(r["requirement"], r["importance"]) for r in analyze_posting(posting, RESUME)["requirements"]]
+    assert order == [("python", "required"), ("rust", "preferred")]
+
+
+def test_resume_with_no_matching_skills_scores_zero_not_none():
+    analysis = analyze_posting({"id": "x", "company": "X", "title": "T", "required_skills": ["rust"]}, "Just a name and nothing else here at all")
+    assert analysis["score"] == 0
+    assert analysis["summary"]["Not found"] == 1

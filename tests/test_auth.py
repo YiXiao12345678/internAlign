@@ -1,0 +1,180 @@
+"""Accounts: signup, login, /me and token handling."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from tests.helpers import PASSWORD, POSTINGS
+
+PROTECTED_ROUTES = ["/me", "/postings", "/postings/t:1", "/resume", "/matches", "/analysis/t:1"]
+
+
+@pytest.mark.parametrize("path", PROTECTED_ROUTES)
+def test_protected_routes_require_login(client, path):
+    response = client.get(path)
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_public_routes_need_no_login(client):
+    assert client.get("/").status_code == 200
+    health = client.get("/health").json()
+    assert health == {"status": "ok", "postings_loaded": len(POSTINGS)}
+
+
+# --------------------------------------------------------------------------
+# Signup
+# --------------------------------------------------------------------------
+def test_signup_returns_only_public_fields(client):
+    response = client.post("/signup", json={"name": "Sam", "email": "public-fields@example.com", "password": PASSWORD})
+    assert response.status_code == 201
+    user = response.json()["user"]
+    assert set(user) == {"id", "name", "email"}
+    assert "password" not in response.text.lower()
+
+
+def test_signup_cleans_name_and_email(client):
+    response = client.post(
+        "/signup", json={"name": "  Sam  ", "email": "  Mixed.Case@Example.COM ", "password": PASSWORD}
+    )
+    assert response.status_code == 201
+    assert response.json()["user"]["name"] == "Sam"
+    assert response.json()["user"]["email"] == "mixed.case@example.com"
+
+    # Login works with any capitalisation, and the same address cannot be registered twice.
+    assert client.post("/login", json={"email": "MIXED.case@example.com", "password": PASSWORD}).status_code == 200
+    again = client.post("/signup", json={"name": "Sam", "email": "mixed.CASE@example.com", "password": PASSWORD})
+    assert again.status_code == 400
+
+
+@pytest.mark.parametrize("email", ["nope", "a@b", "a b@c.co", "@example.com", ""])
+def test_signup_rejects_invalid_emails(client, email):
+    response = client.post("/signup", json={"name": "Sam", "email": email, "password": PASSWORD})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("name", ["", "   "])
+def test_signup_rejects_blank_names(client, name):
+    response = client.post("/signup", json={"name": name, "email": "blank-name@example.com", "password": PASSWORD})
+    assert response.status_code == 422
+
+
+def test_signup_password_length_rules(client):
+    short = client.post("/signup", json={"name": "A", "email": "short-pw@example.com", "password": "short"})
+    assert short.status_code == 400
+    assert "8 characters" in short.json()["detail"]
+
+    # bcrypt only looks at 72 *bytes*: 72 is fine, 73 is refused, and so is 37 two-byte characters.
+    ok = client.post("/signup", json={"name": "A", "email": "pw72@example.com", "password": "a" * 72})
+    assert ok.status_code == 201
+    too_long = client.post("/signup", json={"name": "A", "email": "pw73@example.com", "password": "a" * 73})
+    assert too_long.status_code == 400
+    multibyte = client.post("/signup", json={"name": "A", "email": "pwmb@example.com", "password": "é" * 37})
+    assert multibyte.status_code == 400
+    assert "72 bytes" in multibyte.json()["detail"]
+
+
+def test_signup_rejects_duplicate_email(client, make_user):
+    existing = make_user("dup")
+    response = client.post("/signup", json={"name": "Other", "email": existing["email"], "password": PASSWORD})
+    assert response.status_code == 400
+    assert "already exists" in response.json()["detail"]
+
+
+def test_signup_requires_all_fields(client):
+    assert client.post("/signup", json={"email": "x@example.com", "password": PASSWORD}).status_code == 422
+    assert client.post("/signup", json={}).status_code == 422
+
+
+# --------------------------------------------------------------------------
+# Login and /me
+# --------------------------------------------------------------------------
+def test_login_returns_token_and_user(client, make_user):
+    user = make_user("login")
+    response = client.post("/login", json={"email": user["email"], "password": PASSWORD})
+    body = response.json()
+    assert response.status_code == 200
+    assert body["token_type"] == "bearer"
+    assert body["user"]["email"] == user["email"]
+    assert body["access_token"]
+
+
+def test_login_failures_do_not_reveal_which_part_was_wrong(client, make_user):
+    user = make_user("wrongpw")
+    wrong_password = client.post("/login", json={"email": user["email"], "password": "not-the-password"})
+    unknown_email = client.post("/login", json={"email": "nobody@example.com", "password": PASSWORD})
+    assert wrong_password.status_code == unknown_email.status_code == 401
+    assert wrong_password.json()["detail"] == unknown_email.json()["detail"]
+
+
+def test_login_with_overlong_password_is_a_plain_401_not_a_crash(client, make_user):
+    user = make_user("longlogin")
+    response = client.post("/login", json={"email": user["email"], "password": "x" * 200})
+    assert response.status_code == 401
+
+
+def test_me_returns_the_logged_in_user(client, make_user):
+    user = make_user("me")
+    body = client.get("/me", headers=user["headers"]).json()
+    assert body["email"] == user["email"]
+    assert set(body) == {"id", "name", "email"}
+
+
+# --------------------------------------------------------------------------
+# Tokens
+# --------------------------------------------------------------------------
+def _token(payload, secret=None):
+    from jose import jwt
+
+    from backend import config
+
+    return jwt.encode(payload, secret or config.SECRET_KEY, algorithm=config.ALGORITHM)
+
+
+def _bearer(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _in(minutes):
+    return datetime.now(timezone.utc) + timedelta(minutes=minutes)
+
+
+def test_valid_hand_made_token_is_accepted(client, make_user):
+    user = make_user("tokenok")
+    user_id = client.get("/me", headers=user["headers"]).json()["id"]
+    token = _token({"sub": str(user_id), "exp": _in(5)})
+    assert client.get("/me", headers=_bearer(token)).status_code == 200
+
+
+def test_bad_tokens_are_rejected(client, make_user):
+    user = make_user("tokenbad")
+    user_id = client.get("/me", headers=user["headers"]).json()["id"]
+    bad_tokens = {
+        "garbage": "not-a-token",
+        "expired": _token({"sub": str(user_id), "exp": _in(-5)}),
+        "signed with another secret": _token({"sub": str(user_id), "exp": _in(5)}, secret="some-other-secret"),
+        "user does not exist": _token({"sub": "999999", "exp": _in(5)}),
+        "subject is not a number": _token({"sub": "abc", "exp": _in(5)}),
+        "no subject": _token({"exp": _in(5)}),
+    }
+    for reason, token in bad_tokens.items():
+        response = client.get("/me", headers=_bearer(token))
+        assert response.status_code == 401, reason
+
+
+def test_authorization_header_must_be_bearer(client, make_user):
+    user = make_user("scheme")
+    token = user["headers"]["Authorization"].split(" ", 1)[1]
+    assert client.get("/me", headers={"Authorization": token}).status_code == 401
+    assert client.get("/me", headers={"Authorization": f"Basic {token}"}).status_code == 401
+
+
+# --------------------------------------------------------------------------
+# CORS: the React dev server may call the API, other origins may not
+# --------------------------------------------------------------------------
+def test_cors_allows_only_configured_origins(client):
+    headers = {"Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization"}
+    allowed = client.options("/matches", headers={**headers, "Origin": "http://localhost:5173"})
+    assert allowed.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
+    blocked = client.options("/matches", headers={**headers, "Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in blocked.headers

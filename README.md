@@ -141,8 +141,27 @@ The command-line commands above are the rule-based baseline. The RAG equivalents
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                       # backend + RAG tests; no API key or network needed
+pytest                       # web app + RAG tests; no API key or network needed
+pytest tests                 # web app only (fast; this is what CI runs)
+pytest tests/test_auth.py -k token    # one file / one topic
+
+cd frontend-web && npm test  # frontend unit tests (Node's built-in runner, nothing extra to install)
 ```
+
+The web-app tests never touch your real data: `tests/conftest.py` points the database,
+the uploads folder and the postings file at a temporary folder, and ignores `.env`
+(so a real `OPENAI_API_KEY` is never read). GitHub Actions runs the backend tests, the
+frontend lint, tests and build on every push (`.github/workflows/ci.yml`).
+
+| File | Covers |
+| --- | --- |
+| `tests/test_auth.py` | signup / login rules, tokens (expired, forged, unknown user), CORS |
+| `tests/test_resume_api.py` | upload limits, bad files, stored-file safety, replacing a resume, privacy between users |
+| `tests/test_matches_api.py` | posting search and limits, ranking, gap analysis through the API |
+| `tests/test_api.py` | one end-to-end pass through the whole flow |
+| `tests/test_resume_parser.py`, `test_parsers.py`, `test_skills.py`, `test_gap_analysis.py` | the parsing and matching logic |
+| `ai-workflow/tests/test_rag.py` | RAG index, quote verification, routes (fake model, no network) |
+| `frontend-web/src/*.test.js` | API wrapper (auth header, errors, 401 logout, timeout) and display helpers |
 
 ## Layout
 

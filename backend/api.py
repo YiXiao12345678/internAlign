@@ -142,8 +142,13 @@ async def upload_resume(
     stored_path.write_bytes(data)
 
     resume = Resume(user_id=user.id, filename=filename[:255], stored_path=str(stored_path), text=text)
-    db.add(resume)
-    db.commit()
+    try:
+        db.add(resume)
+        db.commit()
+    except Exception:
+        db.rollback()
+        stored_path.unlink(missing_ok=True)  # no row points at this file, so don't keep it
+        raise
     db.refresh(resume)
     return _resume_payload(resume)
 

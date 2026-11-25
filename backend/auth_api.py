@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import config
@@ -116,7 +117,13 @@ def signup(request: SignUpRequest, db: Session = Depends(get_db)):
 
     user = User(name=request.name, email=request.email, hashed_password=hash_password(request.password))
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Two signups with the same email can both pass the check above; the UNIQUE
+        # constraint catches the loser, which should get the same friendly 400.
+        db.rollback()
+        raise HTTPException(status_code=400, detail="An account with this email already exists")
     db.refresh(user)
     return {"message": "Account created successfully", "user": public_user(user)}
 
