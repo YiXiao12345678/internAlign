@@ -2,10 +2,6 @@
 Knowledge base: chunk the collected postings, embed them, store them in a local
 FAISS index, and search it.
 
-For now the postings are indexed as raw text (the structured extractor from
-Component 1 does not exist yet). Every chunk carries the posting id in its
-metadata, so a hit always maps back to the posting it came from.
-
 Scores are cosine similarities (higher is better). The index is saved to disk
 with save_local and loaded once per process.
 """

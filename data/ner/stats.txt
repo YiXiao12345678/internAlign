@@ -1,0 +1,25 @@
+input: /Users/leyuji/Desktop/SJSU_Fall_Semester_2026/CS152_ProgrammingParadigms/internAlign/data/annotations/export_labelled.json
+tasks in export: 297
+train  235 postings   217552 word tokens
+val     30 postings    29359 word tokens
+test    32 postings    25750 word tokens
+
+entities (B- tags) per split
+label               train    val   test
+REQUIRED_SKILL       1703    203    221
+PREFERRED_SKILL      1199    133    185
+TECH_STACK            253     33     18
+EXPERIENCE_LEVEL      453     52     51
+EDUCATION             241     24     36
+RESPONSIBILITY       1399    191    184
+COMPANY              1791    289    272
+LOCATION              487     65     42
+
+checks (all should be 0 except tasks_without_annotation = skipped postings)
+  tasks_without_annotation: 0
+  unknown_split: 0
+  bad_label: 0
+  text_mismatch: 0
+  overlapping_spans: 0
+  span_matched_no_token: 0
+  token_straddles_span_edge: 5

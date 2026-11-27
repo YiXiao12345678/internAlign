@@ -58,9 +58,7 @@ def root():
     return {"message": "InternAlign API is running"}
 
 
-# --------------------------------------------------------------------------
 # Postings
-# --------------------------------------------------------------------------
 @app.get("/postings")
 def list_postings(
     q: str = Query("", description="Search company, title, location or skill"),
@@ -87,9 +85,7 @@ def read_posting(posting_id: str, _user: User = Depends(get_current_user)):
     return posting
 
 
-# --------------------------------------------------------------------------
 # Resume
-# --------------------------------------------------------------------------
 def _active_resume(db: Session, user: User) -> Resume | None:
     return (
         db.query(Resume)
@@ -158,9 +154,7 @@ def read_resume(user: User = Depends(get_current_user), db: Session = Depends(ge
     return _resume_payload(_require_resume(db, user))
 
 
-# --------------------------------------------------------------------------
 # Matching
-# --------------------------------------------------------------------------
 @app.get("/matches")
 def matches(
     limit: int = Query(50, ge=1, le=200),
@@ -199,10 +193,8 @@ def analysis(posting_id: str, user: User = Depends(get_current_user), db: Sessio
     return analyze_posting(posting, resume.text)
 
 
-# --------------------------------------------------------------------------
 # RAG workflow (ai-workflow/): /rag/status, /rag/matches, /rag/analysis/{posting_id}
 # Optional: the rest of the API keeps working if the folder or its packages are missing.
-# --------------------------------------------------------------------------
 def _rag_resume_text(user: User, db: Session) -> str:
     return _require_resume(db, user).text
 

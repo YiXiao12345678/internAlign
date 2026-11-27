@@ -22,3 +22,15 @@ data/gap_analysis.json
 data/faiss_index/
 
 data/resume/*
+
+# Annotation (Label Studio): private guide, generated import files, local Label Studio env
+annotation/LABELING_GUIDE.txt
+annotation/import_*.json
+annotation/split_assignment.json
+annotation/LABELLED_POSTING.txt
+annotation/llm_labels.txt
+.label_venv/
+
+# TO-DO lists
+AI_WORKFLOW_TODO.txt
+USER_WORKFLOW_TODO.txt

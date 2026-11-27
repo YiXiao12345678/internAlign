@@ -111,7 +111,7 @@ def test_appears_in_and_fragmentation():
     assert ev.one_word_line_ratio("Hello world\nSystems,\n \nFormal\nLanguage") > 0.5
 
 
-# ---------------------------------------------------------------- runner
+# runner
 POSTINGS = [
     {"id": "t:1", "company": "A", "title": "Software Engineer Intern", "required_skills": ["python", "react"], "preferred_skills": []},
     {"id": "t:2", "company": "B", "title": "Backend Software Intern", "required_skills": ["python", "rust"], "preferred_skills": []},

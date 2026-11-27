@@ -150,9 +150,7 @@ def discrimination(score_by_resume: dict[str, dict[str, float | None]], ids_by_f
     return out
 
 
-# --------------------------------------------------------------------------
 # RAG
-# --------------------------------------------------------------------------
 def default_analyze(resume_text: str, posting_id: str) -> dict:
     from internalign_rag import analysis
 
@@ -381,9 +379,7 @@ def efficiency(rag_rows, resumes) -> dict:
     }
 
 
-# --------------------------------------------------------------------------
 # Labeling sheet and human-label scoring
-# --------------------------------------------------------------------------
 LABEL_COLUMNS = ["row_id", "resume", "posting_id", "company", "title", "requirement", "importance",
                  "rag_status", "evidence", "oracle", "human_status", "notes"]
 
@@ -435,9 +431,7 @@ def score_labels(path: Path) -> dict:
     return metrics
 
 
-# --------------------------------------------------------------------------
 # Report
-# --------------------------------------------------------------------------
 def _f(value, digits=2, pct=False):
     if value is None:
         return "n/a"
@@ -507,9 +501,7 @@ def render_summary(results: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-# --------------------------------------------------------------------------
 # Orchestration
-# --------------------------------------------------------------------------
 def run_evaluation(args, analyze_fn=None, match_fn=None, log=print) -> dict:
     out_dir = Path(args.out)
     if not out_dir.is_absolute():
