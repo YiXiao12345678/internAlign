@@ -20,6 +20,11 @@ function App() {
     setUser(data.user);
   }
 
+  async function deleteAccount() {
+    await api("/account", { method: "DELETE" });
+    logout();
+  }
+
   // Any protected request that comes back 401 logs the user out.
   useEffect(() => {
     setUnauthorizedHandler(logout);
@@ -36,7 +41,7 @@ function App() {
 
   if (checking) return <div className="page-loading">Loading…</div>;
   if (!token) return <Auth onLogin={handleLogin} />;
-  return <Dashboard user={user} onLogout={logout} />;
+  return <Dashboard user={user} onLogout={logout} onDeleteAccount={deleteAccount} />;
 }
 
 export default App;

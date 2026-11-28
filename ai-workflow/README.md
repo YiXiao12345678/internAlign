@@ -97,5 +97,5 @@ ai-workflow/
 - Postings are indexed as raw text. Once the extraction model exists, embed its
   structured fields instead (the proposal's design) and compare retrieval quality.
 - `evidence_type` ("listed" vs "demonstrated") is a heuristic based on line length.
-- Component 2's remaining steps (answering clarifying questions, revising the
-  resume, export) are not built here yet.
+- The main web app now supports fact-backed tailoring drafts after clarification
+  answers; DOCX/PDF export and the fine-tuned extractor remain future work.

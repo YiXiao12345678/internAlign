@@ -1,7 +1,7 @@
 import { FileText, Upload } from "lucide-react";
 import { formatDate } from "../utils";
 
-export default function ResumeView({ resume, onPickFile, uploading }) {
+export default function ResumeView({ resume, onPickFile, uploading, onDeleteAccount }) {
   if (!resume) {
     return (
       <div className="empty-state">
@@ -65,6 +65,20 @@ export default function ResumeView({ resume, onPickFile, uploading }) {
       )}
 
       <p className="muted">Your original file is kept unchanged. Edits are only ever suggested, never applied automatically.</p>
+      <div className="account-danger-zone">
+        <h3>Privacy & account</h3>
+        <p className="muted">Delete your account to permanently remove your profile, resumes, answers, and tailoring drafts.</p>
+        <button
+          className="danger-button"
+          type="button"
+          onClick={async () => {
+            if (!window.confirm("Delete your account and all associated data? This cannot be undone.")) return;
+            await onDeleteAccount();
+          }}
+        >
+          Delete account
+        </button>
+      </div>
     </div>
   );
 }

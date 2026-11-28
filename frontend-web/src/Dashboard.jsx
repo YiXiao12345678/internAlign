@@ -33,7 +33,7 @@ function scrollTo(element) {
   element?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
 }
 
-export default function Dashboard({ user, onLogout }) {
+export default function Dashboard({ user, onLogout, onDeleteAccount }) {
   const fileInput = useRef(null);
   const analysisRef = useRef(null);
 
@@ -493,7 +493,14 @@ export default function Dashboard({ user, onLogout }) {
               </>
             )}
 
-            {view === "resume" && <ResumeView resume={resume} onPickFile={pickFile} uploading={uploading} />}
+            {view === "resume" && (
+              <ResumeView
+                resume={resume}
+                onPickFile={pickFile}
+                uploading={uploading}
+                onDeleteAccount={onDeleteAccount}
+              />
+            )}
           </>
         )}
       </main>

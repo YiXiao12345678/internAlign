@@ -1,6 +1,7 @@
 """Account routes (signup / login / me) and the `get_current_user` dependency."""
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from . import config
 from .database import get_db
-from .models import User
+from .models import ClarificationAnswer, Resume, TailoringEdit, User
 
 router = APIRouter(tags=["auth"])
 
@@ -139,3 +140,26 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
 @router.get("/me")
 def me(user: User = Depends(get_current_user)):
     return public_user(user)
+
+
+@router.delete("/account")
+def delete_account(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Permanently delete the signed-in account and all data it owns."""
+    resumes = db.query(Resume).filter(Resume.user_id == user.id).all()
+    stored_paths = [Path(resume.stored_path) for resume in resumes]
+
+    # Delete dependents explicitly because SQLite may not enforce cascades.
+    db.query(TailoringEdit).filter(TailoringEdit.user_id == user.id).delete(synchronize_session=False)
+    db.query(ClarificationAnswer).filter(ClarificationAnswer.user_id == user.id).delete(synchronize_session=False)
+    db.query(Resume).filter(Resume.user_id == user.id).delete(synchronize_session=False)
+    db.delete(user)
+    db.commit()
+
+    # Database deletion is authoritative; clean up stored originals best-effort.
+    for stored_path in stored_paths:
+        try:
+            stored_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    return {"message": "Your account and associated data were permanently deleted."}

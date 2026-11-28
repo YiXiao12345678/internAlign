@@ -1,9 +1,10 @@
 """Accounts: signup, login, /me and token handling."""
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
-from tests.helpers import PASSWORD, POSTINGS
+from tests.helpers import PASSWORD, POSTINGS, RESUME
 
 PROTECTED_ROUTES = ["/me", "/postings", "/postings/t:1", "/resume", "/matches", "/analysis/t:1"]
 
@@ -117,6 +118,46 @@ def test_me_returns_the_logged_in_user(client, make_user):
     body = client.get("/me", headers=user["headers"]).json()
     assert body["email"] == user["email"]
     assert set(body) == {"id", "name", "email"}
+
+
+def test_delete_account_removes_user_data_and_resume_file(client, make_user):
+    account = make_user("delete-me")
+    uploaded = client.post(
+        "/resume",
+        headers=account["headers"],
+        files={"file": ("resume.txt", RESUME.encode(), "text/plain")},
+    )
+    assert uploaded.status_code == 201
+
+    from backend.database import SessionLocal
+    from backend.models import ClarificationAnswer, Resume, TailoringEdit, User
+
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.email == account["email"]).one()
+        account_id = user.id
+        resume = db.query(Resume).filter(Resume.user_id == user.id).one()
+        resume_path = Path(resume.stored_path)
+        db.add(ClarificationAnswer(user_id=user.id, posting_id="t:1", requirement="rust", answer="course project"))
+        db.add(TailoringEdit(user_id=user.id, posting_id="t:1", requirement="rust", text="Built a parser", accepted=1))
+        db.commit()
+
+    response = client.delete("/account", headers=account["headers"])
+    assert response.status_code == 200
+    assert not resume_path.exists()
+    assert client.get("/me", headers=account["headers"]).status_code == 401
+
+    with SessionLocal() as db:
+        assert db.query(User).filter(User.email == account["email"]).first() is None
+        assert db.query(Resume).filter(Resume.stored_path == str(resume_path)).first() is None
+        assert db.query(ClarificationAnswer).filter(
+            ClarificationAnswer.user_id == account_id,
+        ).first() is None
+        assert db.query(TailoringEdit).filter(TailoringEdit.user_id == account_id).first() is None
+
+
+def test_delete_account_requires_authentication(client):
+    response = client.delete("/account")
+    assert response.status_code == 401
 
 
 # --------------------------------------------------------------------------

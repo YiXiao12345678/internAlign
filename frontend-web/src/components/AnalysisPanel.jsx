@@ -53,6 +53,9 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
   const [savingRequirement, setSavingRequirement] = useState("");
   const [answerMessage, setAnswerMessage] = useState("");
   const [answerError, setAnswerError] = useState("");
+  const [tailoring, setTailoring] = useState([]);
+  const [tailoringError, setTailoringError] = useState("");
+  const [savingEdit, setSavingEdit] = useState("");
   const toggle = <EngineToggle engine={engine} onChange={onEngineChange} />;
 
   useEffect(() => {
@@ -70,12 +73,46 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
       } catch (err) {
         if (!cancelled) setAnswerError(err.message);
       }
+      try {
+        const result = await api(`/tailoring/${encodeURIComponent(analysis.posting_id)}`);
+        if (!cancelled) setTailoring(result.suggestions || []);
+      } catch (err) {
+        if (!cancelled) setTailoringError(err.message);
+      }
     }
     loadAnswers();
     return () => {
       cancelled = true;
     };
   }, [analysis?.posting_id]);
+
+  function updateSuggestion(requirement, value) {
+    setTailoring((current) => current.map((item) => (
+      item.requirement === requirement ? { ...item, suggested_text: value } : item
+    )));
+  }
+
+  async function saveSuggestion(suggestion, accepted) {
+    setSavingEdit(suggestion.requirement);
+    setTailoringError("");
+    try {
+      const saved = await api(`/tailoring/${encodeURIComponent(analysis.posting_id)}`, {
+        method: "POST",
+        json: {
+          requirement: suggestion.requirement,
+          text: suggestion.suggested_text,
+          accepted,
+        },
+      });
+      setTailoring((current) => current.map((item) => (
+        item.requirement === suggestion.requirement ? { ...item, accepted: saved.accepted } : item
+      )));
+    } catch (err) {
+      setTailoringError(err.message);
+    } finally {
+      setSavingEdit("");
+    }
+  }
 
   function updateAnswer(requirement, value) {
     setAnswers((current) => ({ ...current, [requirement]: value }));
@@ -236,6 +273,47 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
               {showAllQuestions ? "Show fewer" : `Show all ${questions.length}`}
             </button>
           )}
+        </div>
+      )}
+
+      {tailoring.length > 0 && (
+        <div className="tailoring-panel">
+          <h3>Tailoring draft</h3>
+          <p className="questions-hint">
+            These suggestions use only answers you confirmed. Review or revise each one before accepting it.
+          </p>
+          {tailoring.map((suggestion) => {
+            const saving = savingEdit === suggestion.requirement;
+            return (
+              <div className="tailoring-edit" key={suggestion.requirement}>
+                <div className="tailoring-columns">
+                  <div>
+                    <span className="edit-label">Confirmed answer</span>
+                    <p>{suggestion.answer}</p>
+                  </div>
+                  <div>
+                    <label className="edit-label" htmlFor={`tailoring-${suggestion.requirement}`}>Suggested resume text</label>
+                    <textarea
+                      id={`tailoring-${suggestion.requirement}`}
+                      rows="3"
+                      maxLength="2000"
+                      value={suggestion.suggested_text}
+                      onChange={(event) => updateSuggestion(suggestion.requirement, event.target.value)}
+                    />
+                  </div>
+                </div>
+                <button
+                  className={suggestion.accepted ? "secondary-button accepted" : "secondary-button"}
+                  type="button"
+                  disabled={saving}
+                  onClick={() => saveSuggestion(suggestion, !suggestion.accepted)}
+                >
+                  {saving ? "Saving…" : suggestion.accepted ? "Accepted" : "Accept suggestion"}
+                </button>
+              </div>
+            );
+          })}
+          {tailoringError && <div className="banner banner-error" role="alert">{tailoringError}</div>}
         </div>
       )}
     </>

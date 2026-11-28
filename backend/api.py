@@ -29,7 +29,7 @@ from . import config
 from .auth_api import get_current_user, router as auth_router
 from .database import Base, engine, get_db
 from .gap_analysis import analyze_posting, rank_postings
-from .models import ClarificationAnswer, Resume, User
+from .models import ClarificationAnswer, Resume, TailoringEdit, User
 from .postings_store import get_posting, load_postings, posting_summary
 from .resume_parser import ResumeParseError, extract_text_from_bytes, split_sections
 from .skills import find_skills, label
@@ -276,6 +276,113 @@ def save_clarification_answer(
     db.commit()
     db.refresh(answer)
     return _clarification_payload(answer)
+
+
+# --------------------------------------------------------------------------
+# Fact-backed tailoring drafts
+# --------------------------------------------------------------------------
+class TailoringEditRequest(BaseModel):
+    requirement: str = Field(min_length=1, max_length=100)
+    text: str = Field(min_length=1, max_length=2000)
+    accepted: bool = False
+
+    @field_validator("requirement", "text")
+    @classmethod
+    def _clean_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("This field cannot be empty")
+        return value
+
+
+def _tailoring_payload(edit: TailoringEdit) -> dict:
+    return {
+        "requirement": edit.requirement,
+        "text": edit.text,
+        "accepted": bool(edit.accepted),
+        "updated_at": edit.updated_at.isoformat() if edit.updated_at else None,
+    }
+
+
+@app.get("/tailoring/{posting_id:path}")
+def read_tailoring_draft(
+    posting_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    posting = get_posting(posting_id)
+    if not posting:
+        raise HTTPException(status_code=404, detail="Posting not found")
+    resume = _require_resume(db, user)
+    answers = {
+        answer.requirement: answer
+        for answer in db.query(ClarificationAnswer)
+        .filter(ClarificationAnswer.user_id == user.id, ClarificationAnswer.posting_id == posting_id)
+        .all()
+    }
+    edits = {
+        edit.requirement: edit
+        for edit in db.query(TailoringEdit)
+        .filter(TailoringEdit.user_id == user.id, TailoringEdit.posting_id == posting_id)
+        .all()
+    }
+    suggestions = []
+    for requirement, answer in sorted(answers.items()):
+        edit = edits.get(requirement)
+        suggestions.append({
+            "requirement": requirement,
+            "answer": answer.answer,
+            "suggested_text": edit.text if edit else answer.answer,
+            "accepted": bool(edit.accepted) if edit else False,
+            "updated_at": edit.updated_at.isoformat() if edit and edit.updated_at else None,
+        })
+    return {"posting_id": posting_id, "suggestions": suggestions}
+
+
+@app.post("/tailoring/{posting_id:path}")
+def save_tailoring_edit(
+    posting_id: str,
+    request: TailoringEditRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not get_posting(posting_id):
+        raise HTTPException(status_code=404, detail="Posting not found")
+    answer = (
+        db.query(ClarificationAnswer)
+        .filter(
+            ClarificationAnswer.user_id == user.id,
+            ClarificationAnswer.posting_id == posting_id,
+            ClarificationAnswer.requirement == request.requirement,
+        )
+        .first()
+    )
+    if not answer:
+        raise HTTPException(status_code=400, detail="Answer the clarification question before tailoring")
+    edit = (
+        db.query(TailoringEdit)
+        .filter(
+            TailoringEdit.user_id == user.id,
+            TailoringEdit.posting_id == posting_id,
+            TailoringEdit.requirement == request.requirement,
+        )
+        .first()
+    )
+    if edit:
+        edit.text = request.text
+        edit.accepted = int(request.accepted)
+    else:
+        edit = TailoringEdit(
+            user_id=user.id,
+            posting_id=posting_id,
+            requirement=request.requirement,
+            text=request.text,
+            accepted=int(request.accepted),
+        )
+        db.add(edit)
+    db.commit()
+    db.refresh(edit)
+    return _tailoring_payload(edit)
 
 
 # --------------------------------------------------------------------------

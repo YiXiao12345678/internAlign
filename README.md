@@ -15,7 +15,8 @@ AI-powered resume analysis and tailoring assistant for software internship appli
 | Job ranking by fit (optional Component 3) | Working on top of gap analysis |
 | Dashboard UI wired to the API | Working |
 | RAG gap analysis (`ai-workflow/`): FAISS index of postings + GPT-4o-mini, every quote verified against the resume | Working (switch it on in the dashboard) |
-| DistilBERT extractor, answering clarifying questions, side-by-side edit/accept, DOCX/PDF export | Not started |
+| DistilBERT extractor and DOCX/PDF export | Not started |
+| Fact-backed tailoring draft with review/accept controls | Working after clarification answers |
 
 The rule-based parser and analysis are the **baseline** the fine-tuned extractor and the
 RAG pipeline are compared against. The dashboard has a Rule-based / AI (RAG) switch so you can see both.

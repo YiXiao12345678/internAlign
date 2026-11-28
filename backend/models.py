@@ -51,3 +51,21 @@ class ClarificationAnswer(Base):
     answer = Column(Text, nullable=False)
     created_at = Column(DateTime, default=_now)
     updated_at = Column(DateTime, default=_now, onupdate=_now)
+
+
+class TailoringEdit(Base):
+    """A user's review decision for one fact-backed tailoring suggestion."""
+
+    __tablename__ = "tailoring_edits"
+    __table_args__ = (
+        UniqueConstraint("user_id", "posting_id", "requirement", name="uq_tailoring_edit"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    posting_id = Column(String, index=True, nullable=False)
+    requirement = Column(String, nullable=False)
+    text = Column(Text, nullable=False)
+    accepted = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=_now)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)

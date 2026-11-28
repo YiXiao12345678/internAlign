@@ -69,3 +69,42 @@ def test_clarification_answers_reject_empty_or_unknown_requirements(client, auth
         json={"requirement": "not-a-real-requirement", "answer": "Some answer"},
     )
     assert unknown.status_code == 400
+
+
+def test_tailoring_draft_uses_only_saved_answers_and_persists_review(client, auth_with_resume):
+    saved = client.post(
+        "/clarifications/t:1",
+        headers=auth_with_resume,
+        json={"requirement": "rust", "answer": "I built a Rust parser in a course project."},
+    )
+    assert saved.status_code == 200
+
+    draft = client.get("/tailoring/t:1", headers=auth_with_resume)
+    assert draft.status_code == 200
+    assert draft.json()["suggestions"] == [{
+        "requirement": "rust",
+        "answer": "I built a Rust parser in a course project.",
+        "suggested_text": "I built a Rust parser in a course project.",
+        "accepted": False,
+        "updated_at": None,
+    }]
+
+    edited = client.post(
+        "/tailoring/t:1",
+        headers=auth_with_resume,
+        json={"requirement": "rust", "text": "Built a Rust parser for a course project.", "accepted": True},
+    )
+    assert edited.status_code == 200
+    assert edited.json()["accepted"] is True
+    refreshed = client.get("/tailoring/t:1", headers=auth_with_resume).json()["suggestions"][0]
+    assert refreshed["suggested_text"] == "Built a Rust parser for a course project."
+    assert refreshed["accepted"] is True
+
+
+def test_tailoring_rejects_unconfirmed_facts(client, auth_with_resume):
+    response = client.post(
+        "/tailoring/t:1",
+        headers=auth_with_resume,
+        json={"requirement": "rust", "text": "I know Rust.", "accepted": True},
+    )
+    assert response.status_code == 400
