@@ -18,3 +18,54 @@ def test_full_flow(client, auth):
     statuses = {r["requirement"]: r["status"] for r in detail["requirements"]}
     assert statuses == {"python": "Supported", "rust": "Not found"}
     assert client.get("/analysis/nope", headers=auth).status_code == 404
+
+
+def test_clarification_answers_are_saved_and_isolated(client, make_user):
+    first = make_user("first")
+    second = make_user("second")
+    resume = client.post(
+        "/resume",
+        headers=first["headers"],
+        files={"file": ("resume.txt", RESUME.encode(), "text/plain")},
+    )
+    assert resume.status_code == 201
+
+    assert client.get("/clarifications/t:1", headers=first["headers"]).json() == {
+        "posting_id": "t:1",
+        "answers": [],
+    }
+    saved = client.post(
+        "/clarifications/t:1",
+        headers=first["headers"],
+        json={"requirement": "rust", "answer": "I used Rust in a systems programming project."},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["answer"] == "I used Rust in a systems programming project."
+
+    updated = client.post(
+        "/clarifications/t:1",
+        headers=first["headers"],
+        json={"requirement": "rust", "answer": "I used Rust in a course project and wrote the parser."},
+    )
+    assert updated.status_code == 200
+    answers = client.get("/clarifications/t:1", headers=first["headers"]).json()["answers"]
+    assert len(answers) == 1
+    assert answers[0]["answer"].startswith("I used Rust in a course project")
+
+    # A different user cannot see the first user's answer.
+    assert client.get("/clarifications/t:1", headers=second["headers"]).json()["answers"] == []
+
+
+def test_clarification_answers_reject_empty_or_unknown_requirements(client, auth_with_resume):
+    empty = client.post(
+        "/clarifications/t:1",
+        headers=auth_with_resume,
+        json={"requirement": "rust", "answer": "   "},
+    )
+    assert empty.status_code == 422
+    unknown = client.post(
+        "/clarifications/t:1",
+        headers=auth_with_resume,
+        json={"requirement": "not-a-real-requirement", "answer": "Some answer"},
+    )
+    assert unknown.status_code == 400

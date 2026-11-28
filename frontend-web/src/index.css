@@ -484,6 +484,22 @@ button {
   font-size: 16px;
 }
 
+.posting-type {
+  align-self: start;
+  padding: 4px 9px;
+  color: #684bd0;
+  background: #f0edff;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.posting-skills {
+  margin: 12px 0 0;
+  color: #7d8798;
+  font-size: 12px;
+}
+
 .location {
   margin: 0;
   color: #919aab;
@@ -786,6 +802,13 @@ button {
   border: 1px solid #f6c9c9;
 }
 
+.banner-warning {
+  margin-bottom: 16px;
+  color: #805b16;
+  background: #fff6df;
+  border: 1px solid #f0d89a;
+}
+
 .hero-card.dragging {
   outline: 3px dashed #c9bdf5;
   outline-offset: -10px;
@@ -884,6 +907,64 @@ button {
   line-height: 1.55;
 }
 
+.clarification-item {
+  display: grid;
+  gap: 9px;
+  padding-bottom: 14px;
+}
+
+.clarification-item textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  color: #172033;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  border: 1px solid #dfe3ec;
+  border-radius: 9px;
+}
+
+.clarification-item textarea:focus {
+  outline: 2px solid #d9d0ff;
+  border-color: #7659d8;
+}
+
+.clarification-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.secondary-button {
+  padding: 8px 12px;
+  color: #684bd0;
+  background: #fff;
+  border: 1px solid #cfc8ee;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.secondary-button:disabled {
+  cursor: progress;
+  opacity: 0.65;
+}
+
+.saved-answer,
+.answer-success {
+  color: #2f8a61;
+  font-size: 12px;
+}
+
+.answer-success {
+  margin-top: 10px;
+  padding: 9px 12px;
+  background: #eaf8f0;
+  border-radius: 8px;
+}
+
 .empty-state {
   display: grid;
   gap: 10px;
@@ -906,6 +987,86 @@ button {
   margin: 0 0 6px;
   color: #7d8798;
   line-height: 1.6;
+}
+
+.posting-detail {
+  padding: 28px;
+  background: #fff;
+  border: 1px solid #e9ebf1;
+  border-radius: 16px;
+}
+
+.posting-detail-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.posting-detail-header h2 {
+  margin: 6px 0 4px;
+  font-family: "Manrope", sans-serif;
+  font-size: 24px;
+}
+
+.posting-company {
+  margin: 0 0 8px;
+  color: #626e81;
+  font-weight: 700;
+}
+
+.posting-detail-header .location {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.posting-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 24px 0;
+  padding: 16px;
+  background: #faf9ff;
+  border-radius: 12px;
+}
+
+.posting-detail-actions > span {
+  color: #7d8798;
+  font-size: 13px;
+}
+
+.posting-detail-group {
+  margin-top: 24px;
+}
+
+.posting-detail-group h3 {
+  margin: 0 0 11px;
+  font-size: 15px;
+}
+
+.skill-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.skill-tags span {
+  padding: 6px 10px;
+  color: #5842ae;
+  background: #f0edff;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.posting-lines {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding-left: 20px;
+  color: #626e81;
+  font-size: 13px;
+  line-height: 1.55;
 }
 
 .resume-card {

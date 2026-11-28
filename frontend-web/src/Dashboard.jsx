@@ -14,20 +14,15 @@ import {
 import { api, ApiError } from "./api";
 import AnalysisPanel from "./components/AnalysisPanel";
 import JobCard from "./components/JobCard";
+import PostingCard from "./components/PostingCard";
+import PostingDetail from "./components/PostingDetail";
 import ResumeView from "./components/ResumeView";
-import { greeting, initials, scoreBand, today } from "./utils";
+import { greeting, initials, today } from "./utils";
 
 const NAV = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "matches", label: "Job Matches", icon: BriefcaseBusiness },
+  { id: "matches", label: "Browse Jobs", icon: BriefcaseBusiness },
   { id: "resume", label: "My Resume", icon: FileText },
-];
-
-const BAND_FILTERS = [
-  { id: "all", label: "All matches" },
-  { id: "strong", label: "Strong (70+)" },
-  { id: "partial", label: "Partial (50–69)" },
-  { id: "stretch", label: "Stretch (<50)" },
 ];
 
 const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".txt"];
@@ -49,6 +44,11 @@ export default function Dashboard({ user, onLogout }) {
   const [error, setError] = useState("");
   const [resume, setResume] = useState(null);
   const [matches, setMatches] = useState(null);
+  const [postings, setPostings] = useState(null);
+  const [selectedPostingId, setSelectedPostingId] = useState(null);
+  const [postingDetail, setPostingDetail] = useState(null);
+  const [postingDetailLoading, setPostingDetailLoading] = useState(false);
+  const [postingSearch, setPostingSearch] = useState("");
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
 
@@ -56,16 +56,25 @@ export default function Dashboard({ user, onLogout }) {
   const [analysis, setAnalysis] = useState(null);
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
+  const [analysisNotice, setAnalysisNotice] = useState("");
   // "rules" = keyword matching, "rag" = retrieval + language model (ai-workflow/)
   const [engine, setEngine] = useState("rules");
 
-  const [search, setSearch] = useState("");
-  const [band, setBand] = useState("all");
-
-  // Load the saved resume and its matches once.
+  // Load the posting catalog for browsing, even before a resume is uploaded.
   useEffect(() => {
     let cancelled = false;
     async function load() {
+      try {
+        const postingResult = await api("/postings");
+        if (!cancelled) {
+          setPostings(postingResult);
+          setSelectedPostingId(postingResult.postings[0]?.id ?? null);
+        }
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      }
+
+      if (cancelled) return;
       try {
         const savedResume = await api("/resume");
         const ranked = await api("/matches");
@@ -86,6 +95,27 @@ export default function Dashboard({ user, onLogout }) {
     };
   }, []);
 
+  // Load the complete posting record for the browse/detail view.
+  useEffect(() => {
+    if (!selectedPostingId) return undefined;
+    let cancelled = false;
+    async function loadPostingDetail() {
+      setPostingDetailLoading(true);
+      try {
+        const detail = await api(`/postings/${encodeURIComponent(selectedPostingId)}`);
+        if (!cancelled) setPostingDetail(detail);
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      } finally {
+        if (!cancelled) setPostingDetailLoading(false);
+      }
+    }
+    loadPostingDetail();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPostingId]);
+
   // Load the gap analysis whenever the selected posting (or resume) changes.
   useEffect(() => {
     if (!selectedId || !resume) return undefined;
@@ -100,7 +130,12 @@ export default function Dashboard({ user, onLogout }) {
       } catch (err) {
         if (!cancelled) {
           setAnalysis(null);
-          setAnalysisError(err.message);
+          if (engine === "rag" && err.status === 503) {
+            setEngine("rules");
+            setAnalysisNotice("AI analysis is unavailable right now, so we switched to rule-based analysis.");
+          } else {
+            setAnalysisError(err.message);
+          }
         }
       } finally {
         if (!cancelled) setAnalysisLoading(false);
@@ -152,28 +187,42 @@ export default function Dashboard({ user, onLogout }) {
     requestAnimationFrame(() => scrollTo(analysisRef.current));
   }
 
+  function selectBrowsePosting(id) {
+    setSelectedPostingId(id);
+    requestAnimationFrame(() => scrollTo(document.querySelector(".posting-detail-section")));
+  }
+
+  function analyzeBrowsePosting() {
+    if (!resume) {
+      pickFile();
+      return;
+    }
+    setSelectedId(selectedPostingId);
+    requestAnimationFrame(() => scrollTo(analysisRef.current));
+  }
+
   function go(nextView) {
     setView(nextView);
     setMenuOpen(false);
   }
 
   const allMatches = useMemo(() => matches?.matches ?? [], [matches]);
-  const filteredMatches = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return allMatches.filter(
-      (m) =>
-        (band === "all" || scoreBand(m.score) === band) &&
-        `${m.company} ${m.title} ${m.location}`.toLowerCase().includes(needle),
+  const allPostings = useMemo(() => postings?.postings ?? [], [postings]);
+  const filteredPostings = useMemo(() => {
+    const needle = postingSearch.trim().toLowerCase();
+    return allPostings.filter((posting) =>
+      `${posting.company} ${posting.title} ${posting.location} ${(posting.required_skills || []).join(" ")}`
+        .toLowerCase()
+        .includes(needle),
     );
-  }, [allMatches, search, band]);
-
+  }, [allPostings, postingSearch]);
   const firstName = user?.name?.split(" ")[0] || "there";
   const strongCount = allMatches.filter((m) => m.score != null && m.score >= 70).length;
   const bestScore = allMatches.find((m) => m.score != null)?.score;
 
   const titles = {
     overview: `${greeting()}, ${firstName}`,
-    matches: "Job matches",
+    matches: "Browse jobs",
     resume: "My resume",
   };
 
@@ -183,8 +232,12 @@ export default function Dashboard({ user, onLogout }) {
         analysis={analysis}
         loading={analysisLoading}
         error={analysisError}
+        notice={analysisNotice}
         engine={engine}
-        onEngineChange={setEngine}
+        onEngineChange={(nextEngine) => {
+          setAnalysisNotice("");
+          setEngine(nextEngine);
+        }}
       />
     </section>
   );
@@ -389,61 +442,54 @@ export default function Dashboard({ user, onLogout }) {
 
             {view === "matches" && (
               <>
-                {resume ? (
-                  <section className="content-section">
-                    <div className="section-heading">
-                      <div>
-                        <span className="section-kicker">RANKED BY FIT</span>
-                        <h2>All job matches</h2>
-                      </div>
-                      <span className="analysis-date">
-                        {filteredMatches.length} of {allMatches.length} postings
-                      </span>
+                <section className="content-section">
+                  <div className="section-heading">
+                    <div>
+                      <span className="section-kicker">INTERNSHIP POSTINGS</span>
+                      <h2>Browse jobs</h2>
                     </div>
+                    <span className="analysis-date">
+                      {filteredPostings.length} of {allPostings.length} postings
+                    </span>
+                  </div>
 
-                    <div className="toolbar">
-                      <div className="search-box">
-                        <Search size={18} />
-                        <input
-                          placeholder="Search jobs or companies..."
-                          aria-label="Search jobs"
-                          value={search}
-                          onChange={(event) => setSearch(event.target.value)}
+                  <div className="toolbar">
+                    <div className="search-box">
+                      <Search size={18} />
+                      <input
+                        placeholder="Search jobs, companies, or skills..."
+                        aria-label="Search postings"
+                        value={postingSearch}
+                        onChange={(event) => setPostingSearch(event.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {filteredPostings.length ? (
+                    <div className="job-grid">
+                      {filteredPostings.map((posting) => (
+                        <PostingCard
+                          key={posting.id}
+                          posting={posting}
+                          selected={posting.id === selectedPostingId}
+                          onSelect={selectBrowsePosting}
                         />
-                      </div>
-                      <select
-                        className="filter-select"
-                        aria-label="Filter by match strength"
-                        value={band}
-                        onChange={(event) => setBand(event.target.value)}
-                      >
-                        {BAND_FILTERS.map((f) => (
-                          <option value={f.id} key={f.id}>
-                            {f.label}
-                          </option>
-                        ))}
-                      </select>
+                      ))}
                     </div>
+                  ) : (
+                    <div className="panel-state">No postings match your search.</div>
+                  )}
+                </section>
 
-                    {filteredMatches.length ? (
-                      <div className="job-grid">
-                        {filteredMatches.map((match) => (
-                          <JobCard
-                            key={match.posting_id}
-                            match={match}
-                            selected={match.posting_id === selectedId}
-                            onSelect={selectPosting}
-                          />
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="panel-state">No postings match these filters.</div>
-                    )}
-                  </section>
-                ) : (
-                  noResumePrompt
-                )}
-                {analysisSection}
+                <section className="content-section posting-detail-section">
+                  <PostingDetail
+                    posting={postingDetail}
+                    hasResume={Boolean(resume)}
+                    onAnalyze={analyzeBrowsePosting}
+                    loading={postingDetailLoading}
+                  />
+                </section>
+                {resume && analysisSection}
               </>
             )}
 

@@ -22,13 +22,14 @@ import uuid
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from . import config
 from .auth_api import get_current_user, router as auth_router
 from .database import Base, engine, get_db
 from .gap_analysis import analyze_posting, rank_postings
-from .models import Resume, User
+from .models import ClarificationAnswer, Resume, User
 from .postings_store import get_posting, load_postings, posting_summary
 from .resume_parser import ResumeParseError, extract_text_from_bytes, split_sections
 from .skills import find_skills, label
@@ -193,6 +194,91 @@ def analysis(posting_id: str, user: User = Depends(get_current_user), db: Sessio
     return analyze_posting(posting, resume.text)
 
 
+# --------------------------------------------------------------------------
+# Clarification answers
+# --------------------------------------------------------------------------
+class ClarificationAnswerRequest(BaseModel):
+    requirement: str = Field(min_length=1, max_length=100)
+    answer: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("requirement", "answer")
+    @classmethod
+    def _clean_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("This field cannot be empty")
+        return value
+
+
+def _clarification_payload(answer: ClarificationAnswer) -> dict:
+    return {
+        "requirement": answer.requirement,
+        "answer": answer.answer,
+        "updated_at": answer.updated_at.isoformat() if answer.updated_at else None,
+    }
+
+
+@app.get("/clarifications/{posting_id:path}")
+def read_clarification_answers(
+    posting_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not get_posting(posting_id):
+        raise HTTPException(status_code=404, detail="Posting not found")
+    answers = (
+        db.query(ClarificationAnswer)
+        .filter(
+            ClarificationAnswer.user_id == user.id,
+            ClarificationAnswer.posting_id == posting_id,
+        )
+        .order_by(ClarificationAnswer.requirement)
+        .all()
+    )
+    return {"posting_id": posting_id, "answers": [_clarification_payload(answer) for answer in answers]}
+
+
+@app.post("/clarifications/{posting_id:path}")
+def save_clarification_answer(
+    posting_id: str,
+    request: ClarificationAnswerRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    posting = get_posting(posting_id)
+    if not posting:
+        raise HTTPException(status_code=404, detail="Posting not found")
+
+    analysis_result = analyze_posting(posting, _require_resume(db, user).text)
+    valid_requirements = {item["requirement"] for item in analysis_result["requirements"]}
+    if request.requirement not in valid_requirements:
+        raise HTTPException(status_code=400, detail="That requirement is not part of this posting")
+
+    answer = (
+        db.query(ClarificationAnswer)
+        .filter(
+            ClarificationAnswer.user_id == user.id,
+            ClarificationAnswer.posting_id == posting_id,
+            ClarificationAnswer.requirement == request.requirement,
+        )
+        .first()
+    )
+    if answer:
+        answer.answer = request.answer
+    else:
+        answer = ClarificationAnswer(
+            user_id=user.id,
+            posting_id=posting_id,
+            requirement=request.requirement,
+            answer=request.answer,
+        )
+        db.add(answer)
+    db.commit()
+    db.refresh(answer)
+    return _clarification_payload(answer)
+
+
+# --------------------------------------------------------------------------
 # RAG workflow (ai-workflow/): /rag/status, /rag/matches, /rag/analysis/{posting_id}
 # Optional: the rest of the API keeps working if the folder or its packages are missing.
 def _rag_resume_text(user: User, db: Session) -> str:

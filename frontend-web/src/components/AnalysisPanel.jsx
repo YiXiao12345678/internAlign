@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { prettyCompany, STATUS } from "../utils";
+import { api } from "../api";
 
 const QUESTION_PREVIEW = 4;
 
@@ -46,9 +47,63 @@ function EngineToggle({ engine, onChange }) {
   );
 }
 
-export default function AnalysisPanel({ analysis, loading, error, engine = "rules", onEngineChange }) {
+export default function AnalysisPanel({ analysis, loading, error, notice, engine = "rules", onEngineChange }) {
   const [showAllQuestions, setShowAllQuestions] = useState(false);
+  const [answers, setAnswers] = useState({});
+  const [savingRequirement, setSavingRequirement] = useState("");
+  const [answerMessage, setAnswerMessage] = useState("");
+  const [answerError, setAnswerError] = useState("");
   const toggle = <EngineToggle engine={engine} onChange={onEngineChange} />;
+
+  useEffect(() => {
+    if (!analysis?.posting_id) return undefined;
+    let cancelled = false;
+    async function loadAnswers() {
+      setAnswerMessage("");
+      setAnswerError("");
+      try {
+        const result = await api(`/clarifications/${encodeURIComponent(analysis.posting_id)}`);
+        if (cancelled) return;
+        const saved = {};
+        for (const item of result.answers || []) saved[item.requirement] = item.answer;
+        setAnswers(saved);
+      } catch (err) {
+        if (!cancelled) setAnswerError(err.message);
+      }
+    }
+    loadAnswers();
+    return () => {
+      cancelled = true;
+    };
+  }, [analysis?.posting_id]);
+
+  function updateAnswer(requirement, value) {
+    setAnswers((current) => ({ ...current, [requirement]: value }));
+    setAnswerMessage("");
+    setAnswerError("");
+  }
+
+  async function saveAnswer(question) {
+    const answer = (answers[question.requirement] || "").trim();
+    if (!answer) {
+      setAnswerError("Please enter an answer before saving.");
+      return;
+    }
+    setSavingRequirement(question.requirement);
+    setAnswerMessage("");
+    setAnswerError("");
+    try {
+      await api(`/clarifications/${encodeURIComponent(analysis.posting_id)}`, {
+        method: "POST",
+        json: { requirement: question.requirement, answer },
+      });
+      setAnswerMessage("Your answer was saved.");
+    } catch (err) {
+      setAnswerError(err.message);
+    } finally {
+      setSavingRequirement("");
+    }
+  }
 
   if (loading) {
     return (
@@ -78,6 +133,7 @@ export default function AnalysisPanel({ analysis, loading, error, engine = "rule
   return (
     <>
       {toggle}
+      {notice && <div className="banner banner-warning" role="status">{notice}</div>}
       <div className="section-heading">
         <div>
           <span className="section-kicker">ANALYSIS</span>
@@ -104,6 +160,7 @@ export default function AnalysisPanel({ analysis, loading, error, engine = "rule
             </div>
           </div>
           <h3>{analysis.score_label}</h3>
+          <p className="engine-note">Analysis mode: {analysis.engine === "rag" ? `AI (${analysis.model})` : "Rule-based"}.</p>
           {analysis.engine === "rag" && (
             <p className="engine-note">
               AI analysis by {analysis.model}.
@@ -149,10 +206,31 @@ export default function AnalysisPanel({ analysis, loading, error, engine = "rule
             that are true to your experience.
           </p>
           <ul>
-            {visibleQuestions.map((q) => (
-              <li key={`${q.requirement}-${q.kind}`}>{q.question}</li>
-            ))}
+            {visibleQuestions.map((q) => {
+              const saving = savingRequirement === q.requirement;
+              return (
+                <li key={`${q.requirement}-${q.kind}`} className="clarification-item">
+                  <span>{q.question}</span>
+                  <textarea
+                    rows="3"
+                    maxLength="2000"
+                    placeholder="Describe your experience, project, or coursework…"
+                    value={answers[q.requirement] || ""}
+                    onChange={(event) => updateAnswer(q.requirement, event.target.value)}
+                    aria-label={`Answer for ${q.requirement}`}
+                  />
+                  <div className="clarification-actions">
+                    <button className="secondary-button" type="button" onClick={() => saveAnswer(q)} disabled={saving}>
+                      {saving ? "Saving…" : "Save answer"}
+                    </button>
+                    {answers[q.requirement]?.trim() && <span className="saved-answer">Answer entered</span>}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
+          {answerError && <div className="banner banner-error" role="alert">{answerError}</div>}
+          {answerMessage && <div className="answer-success" role="status">{answerMessage}</div>}
           {questions.length > QUESTION_PREVIEW && (
             <button className="text-button" onClick={() => setShowAllQuestions((v) => !v)}>
               {showAllQuestions ? "Show fewer" : `Show all ${questions.length}`}

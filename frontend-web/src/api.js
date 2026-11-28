@@ -1,5 +1,9 @@
 // Thin fetch wrapper for the InternAlign API.
-const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+// `?.` keeps this module importable outside Vite (the unit tests run it in plain Node).
+const API_URL = import.meta.env?.VITE_API_URL || "http://127.0.0.1:8000";
+
+// The AI (RAG) analysis calls a language model and can be slow, so the limit is generous.
+const REQUEST_TIMEOUT_MS = 90_000;
 
 const TOKEN_KEY = "token";
 const USER_KEY = "user";
@@ -52,11 +56,14 @@ function messageFrom(detail, fallback) {
  * api("/login", { method: "POST", json: { email, password } })
  * api("/resume", { method: "POST", form: formData })
  */
-export async function api(path, { method = "GET", json, form, auth = true } = {}) {
+export async function api(path, { method = "GET", json, form, auth = true, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
   const headers = {};
   const token = session.token();
   if (auth && token) headers.Authorization = `Bearer ${token}`;
   if (json) headers["Content-Type"] = "application/json";
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   let response;
   try {
@@ -64,9 +71,15 @@ export async function api(path, { method = "GET", json, form, auth = true } = {}
       method,
       headers,
       body: json ? JSON.stringify(json) : form,
+      signal: controller.signal,
     });
-  } catch {
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new ApiError("The server took too long to respond. Please try again.", 0);
+    }
     throw new ApiError(`Can't reach the server at ${API_URL}. Is the backend running?`, 0);
+  } finally {
+    clearTimeout(timer);
   }
 
   const data = await response.json().catch(() => null);

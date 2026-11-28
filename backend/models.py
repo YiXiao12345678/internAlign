@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 
 from .database import Base
 
@@ -34,3 +34,20 @@ class Resume(Base):
     stored_path = Column(String, nullable=False)
     text = Column(Text, nullable=False)
     created_at = Column(DateTime, default=_now)
+
+
+class ClarificationAnswer(Base):
+    """A user's confirmed answer to one requirement for one posting."""
+
+    __tablename__ = "clarification_answers"
+    __table_args__ = (
+        UniqueConstraint("user_id", "posting_id", "requirement", name="uq_clarification_answer"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    posting_id = Column(String, index=True, nullable=False)
+    requirement = Column(String, nullable=False)
+    answer = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=_now)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)
