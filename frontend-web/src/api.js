@@ -56,7 +56,9 @@ function messageFrom(detail, fallback) {
  * api("/login", { method: "POST", json: { email, password } })
  * api("/resume", { method: "POST", form: formData })
  */
-export async function api(path, { method = "GET", json, form, auth = true, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+export async function api(path, {
+  method = "GET", json, form, auth = true, timeoutMs = REQUEST_TIMEOUT_MS, responseType = "json",
+} = {}) {
   const headers = {};
   const token = session.token();
   if (auth && token) headers.Authorization = `Bearer ${token}`;
@@ -82,7 +84,9 @@ export async function api(path, { method = "GET", json, form, auth = true, timeo
     clearTimeout(timer);
   }
 
-  const data = await response.json().catch(() => null);
+  const data = responseType === "blob"
+    ? await response.blob()
+    : await response.json().catch(() => null);
 
   if (!response.ok) {
     // An expired session on a protected route; login failures also return 401, so skip those.

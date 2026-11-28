@@ -19,11 +19,13 @@ from __future__ import annotations
 import re
 import sys
 import uuid
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
+from fastapi.responses import StreamingResponse
 
 from . import config
 from .auth_api import get_current_user, router as auth_router
@@ -33,6 +35,7 @@ from .models import ClarificationAnswer, Resume, TailoringEdit, User
 from .postings_store import get_posting, load_postings, posting_summary
 from .resume_parser import ResumeParseError, extract_text_from_bytes, split_sections
 from .skills import find_skills, label
+from .tailoring import build_docx, resume_suggestion
 
 Base.metadata.create_all(bind=engine)
 
@@ -191,7 +194,7 @@ def analysis(posting_id: str, user: User = Depends(get_current_user), db: Sessio
     posting = get_posting(posting_id)
     if not posting:
         raise HTTPException(status_code=404, detail="Posting not found")
-    return analyze_posting(posting, resume.text)
+    return {**analyze_posting(posting, resume.text), "engine": "rules"}
 
 
 # --------------------------------------------------------------------------
@@ -304,6 +307,56 @@ def _tailoring_payload(edit: TailoringEdit) -> dict:
     }
 
 
+@app.get("/tailoring/{posting_id:path}/export.docx")
+def export_tailoring_docx(
+    posting_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    posting = get_posting(posting_id)
+    if not posting:
+        raise HTTPException(status_code=404, detail="Posting not found")
+    resume = _require_resume(db, user)
+    answers = {
+        answer.requirement: answer
+        for answer in db.query(ClarificationAnswer)
+        .filter(ClarificationAnswer.user_id == user.id, ClarificationAnswer.posting_id == posting_id)
+        .all()
+    }
+    edits = (
+        db.query(TailoringEdit)
+        .filter(
+            TailoringEdit.user_id == user.id,
+            TailoringEdit.posting_id == posting_id,
+            TailoringEdit.accepted == 1,
+        )
+        .order_by(TailoringEdit.requirement)
+        .all()
+    )
+    accepted_suggestions = []
+    for edit in edits:
+        answer = answers.get(edit.requirement)
+        if not answer:
+            continue
+        _, safe = resume_suggestion(answer.answer)
+        if safe and edit.text.strip():
+            accepted_suggestions.append(edit.text.strip())
+    if not accepted_suggestions:
+        raise HTTPException(
+            status_code=400,
+            detail="No accepted tailoring suggestions are available for this posting.",
+        )
+
+    company = re.sub(r"[^a-z0-9]+", "-", posting.get("company", "internalign").lower()).strip("-")
+    filename = f"{company or 'internalign'}-tailored-resume.docx"
+    document = build_docx(resume.text, accepted_suggestions)
+    return StreamingResponse(
+        document,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
+
+
 @app.get("/tailoring/{posting_id:path}")
 def read_tailoring_draft(
     posting_id: str,
@@ -329,11 +382,13 @@ def read_tailoring_draft(
     suggestions = []
     for requirement, answer in sorted(answers.items()):
         edit = edits.get(requirement)
+        generated_text, safe = resume_suggestion(answer.answer)
         suggestions.append({
             "requirement": requirement,
             "answer": answer.answer,
-            "suggested_text": edit.text if edit else answer.answer,
-            "accepted": bool(edit.accepted) if edit else False,
+            "suggested_text": edit.text if edit and safe else generated_text,
+            "safe": safe,
+            "accepted": bool(edit.accepted) if edit and safe else False,
             "updated_at": edit.updated_at.isoformat() if edit and edit.updated_at else None,
         })
     return {"posting_id": posting_id, "suggestions": suggestions}
@@ -359,6 +414,12 @@ def save_tailoring_edit(
     )
     if not answer:
         raise HTTPException(status_code=400, detail="Answer the clarification question before tailoring")
+    _, safe = resume_suggestion(answer.answer)
+    if not safe:
+        raise HTTPException(
+            status_code=400,
+            detail="This answer does not confirm substantial experience, so it cannot be accepted as a resume suggestion",
+        )
     edit = (
         db.query(TailoringEdit)
         .filter(

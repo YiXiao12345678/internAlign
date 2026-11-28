@@ -95,6 +95,14 @@ describe("api()", () => {
     assert.deepEqual(await api("/postings"), { total: 3 });
   });
 
+  it("returns a DOCX download as a blob", async () => {
+    const document = new Blob(["docx bytes"]);
+    mockFetch(() => new Response(document));
+    const result = await api("/tailoring/t:1/export.docx", { responseType: "blob" });
+    assert.ok(result instanceof Blob);
+    assert.equal(await result.text(), "docx bytes");
+  });
+
   it("uses the API's string error message", async () => {
     mockFetch(() => jsonResponse({ detail: "Upload a resume first." }, 404));
     await assert.rejects(api("/matches"), (err) => {

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { Download, ExternalLink } from "lucide-react";
 import { prettyCompany, STATUS } from "../utils";
 import { api } from "../api";
+import { canShowTailoring, tailoringPresentation } from "../tailoring";
 
 const QUESTION_PREVIEW = 4;
 
@@ -56,6 +57,7 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
   const [tailoring, setTailoring] = useState([]);
   const [tailoringError, setTailoringError] = useState("");
   const [savingEdit, setSavingEdit] = useState("");
+  const [downloading, setDownloading] = useState(false);
   const toggle = <EngineToggle engine={engine} onChange={onEngineChange} />;
 
   useEffect(() => {
@@ -73,9 +75,16 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
       } catch (err) {
         if (!cancelled) setAnswerError(err.message);
       }
+      if (analysis.engine !== "rag") {
+        if (!cancelled) {
+          setTailoring([]);
+          setTailoringError("");
+        }
+        return;
+      }
       try {
         const result = await api(`/tailoring/${encodeURIComponent(analysis.posting_id)}`);
-        if (!cancelled) setTailoring(result.suggestions || []);
+        if (!cancelled) setTailoring((result.suggestions || []).map(tailoringPresentation));
       } catch (err) {
         if (!cancelled) setTailoringError(err.message);
       }
@@ -84,7 +93,7 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
     return () => {
       cancelled = true;
     };
-  }, [analysis?.posting_id]);
+  }, [analysis?.posting_id, analysis?.engine]);
 
   function updateSuggestion(requirement, value) {
     setTailoring((current) => current.map((item) => (
@@ -111,6 +120,24 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
       setTailoringError(err.message);
     } finally {
       setSavingEdit("");
+    }
+  }
+
+  async function downloadDocx() {
+    setDownloading(true);
+    setTailoringError("");
+    try {
+      const blob = await api(`/tailoring/${encodeURIComponent(analysis.posting_id)}/export.docx`, { responseType: "blob" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "tailored-resume.docx";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setTailoringError(err.message);
+    } finally {
+      setDownloading(false);
     }
   }
 
@@ -276,9 +303,15 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
         </div>
       )}
 
-      {tailoring.length > 0 && (
+      {canShowTailoring(analysis) && tailoring.length > 0 && (
         <div className="tailoring-panel">
-          <h3>Tailoring draft</h3>
+          <div className="tailoring-heading">
+            <h3>Tailoring draft</h3>
+            <button className="text-button" type="button" onClick={downloadDocx} disabled={downloading}>
+              <Download size={15} />
+              {downloading ? "Preparing…" : "Download DOCX"}
+            </button>
+          </div>
           <p className="questions-hint">
             These suggestions use only answers you confirmed. Review or revise each one before accepting it.
           </p>
@@ -291,30 +324,39 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
                     <span className="edit-label">Confirmed answer</span>
                     <p>{suggestion.answer}</p>
                   </div>
-                  <div>
+                  <div className={suggestion.safe ? "" : "tailoring-unsafe"}>
                     <label className="edit-label" htmlFor={`tailoring-${suggestion.requirement}`}>Suggested resume text</label>
-                    <textarea
-                      id={`tailoring-${suggestion.requirement}`}
-                      rows="3"
-                      maxLength="2000"
-                      value={suggestion.suggested_text}
-                      onChange={(event) => updateSuggestion(suggestion.requirement, event.target.value)}
-                    />
+                    {suggestion.safe ? (
+                      <textarea
+                        id={`tailoring-${suggestion.requirement}`}
+                        rows="3"
+                        maxLength="2000"
+                        value={suggestion.suggested_text}
+                        onChange={(event) => updateSuggestion(suggestion.requirement, event.target.value)}
+                      />
+                    ) : <p role="status">{suggestion.suggested_text}</p>}
                   </div>
                 </div>
-                <button
-                  className={suggestion.accepted ? "secondary-button accepted" : "secondary-button"}
-                  type="button"
-                  disabled={saving}
-                  onClick={() => saveSuggestion(suggestion, !suggestion.accepted)}
-                >
-                  {saving ? "Saving…" : suggestion.accepted ? "Accepted" : "Accept suggestion"}
-                </button>
+                {suggestion.safe && (
+                  <button
+                    className={suggestion.accepted ? "secondary-button accepted" : "secondary-button"}
+                    type="button"
+                    disabled={saving}
+                    onClick={() => saveSuggestion(suggestion, !suggestion.accepted)}
+                  >
+                    {saving ? "Saving…" : suggestion.accepted ? "Accepted" : "Accept suggestion"}
+                  </button>
+                )}
               </div>
             );
           })}
           {tailoringError && <div className="banner banner-error" role="alert">{tailoringError}</div>}
         </div>
+      )}
+      {!canShowTailoring(analysis) && (
+        <p className="engine-note" role="status">
+          AI-generated tailoring suggestions will appear when AI (RAG) mode is available.
+        </p>
       )}
     </>
   );

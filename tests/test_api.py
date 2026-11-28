@@ -1,4 +1,6 @@
 """One end-to-end pass through the whole API, the way the dashboard uses it."""
+from pathlib import Path
+
 from tests.helpers import RESUME
 
 
@@ -15,6 +17,7 @@ def test_full_flow(client, auth):
     assert [m["posting_id"] for m in matches["matches"]][:2] == ["t:2", "t:1"]
 
     detail = client.get("/analysis/t:1", headers=auth).json()
+    assert detail["engine"] == "rules"
     statuses = {r["requirement"]: r["status"] for r in detail["requirements"]}
     assert statuses == {"python": "Supported", "rust": "Not found"}
     assert client.get("/analysis/nope", headers=auth).status_code == 404
@@ -84,7 +87,8 @@ def test_tailoring_draft_uses_only_saved_answers_and_persists_review(client, aut
     assert draft.json()["suggestions"] == [{
         "requirement": "rust",
         "answer": "I built a Rust parser in a course project.",
-        "suggested_text": "I built a Rust parser in a course project.",
+        "suggested_text": "- Built a Rust parser in a course project",
+        "safe": True,
         "accepted": False,
         "updated_at": None,
     }]
@@ -108,3 +112,69 @@ def test_tailoring_rejects_unconfirmed_facts(client, auth_with_resume):
         json={"requirement": "rust", "text": "I know Rust.", "accepted": True},
     )
     assert response.status_code == 400
+
+
+def test_tailoring_does_not_generate_or_accept_negative_answers(client, auth_with_resume):
+    saved = client.post(
+        "/clarifications/t:1",
+        headers=auth_with_resume,
+        json={"requirement": "rust", "answer": "I have not used Rust in a major project."},
+    )
+    assert saved.status_code == 200
+
+    suggestion = client.get("/tailoring/t:1", headers=auth_with_resume).json()["suggestions"][0]
+    assert suggestion["safe"] is False
+    assert suggestion["suggested_text"] == (
+        "No safe resume suggestion generated because this answer does not confirm substantial experience."
+    )
+    assert suggestion["accepted"] is False
+
+
+def test_tailoring_docx_exports_original_and_only_accepted_safe_edits(client, auth_with_resume):
+    for requirement, answer in {
+        "python": "I built a Python validation tool for a lab project.",
+        "java": "I have not used Java in a major project.",
+    }.items():
+        saved = client.post(
+            "/clarifications/t:2",
+            headers=auth_with_resume,
+            json={"requirement": requirement, "answer": answer},
+        )
+        assert saved.status_code == 200
+
+    accepted = client.post(
+        "/tailoring/t:2",
+        headers=auth_with_resume,
+        json={"requirement": "python", "text": "- Built a Python validation tool for a lab project", "accepted": True},
+    )
+    assert accepted.status_code == 200
+
+    from backend.database import SessionLocal
+    from backend.models import Resume
+    from docx import Document
+    from io import BytesIO
+
+    with SessionLocal() as db:
+        resume_path = db.query(Resume).order_by(Resume.id.desc()).first().stored_path
+        original_bytes = Path(resume_path).read_bytes()
+
+    response = client.get("/tailoring/t:2/export.docx", headers=auth_with_resume)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    document_text = "\n".join(paragraph.text for paragraph in Document(BytesIO(response.content)).paragraphs)
+    assert "Sam Student" in document_text
+    assert "- Built a Python validation tool for a lab project" in document_text
+    assert "not used Java" not in document_text
+    assert Path(resume_path).read_bytes() == original_bytes
+
+
+def test_tailoring_docx_requires_an_accepted_suggestion(client, auth_with_resume):
+    saved = client.post(
+        "/clarifications/t:1",
+        headers=auth_with_resume,
+        json={"requirement": "rust", "answer": "I built a Rust parser in a course project."},
+    )
+    assert saved.status_code == 200
+    response = client.get("/tailoring/t:1/export.docx", headers=auth_with_resume)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "No accepted tailoring suggestions are available for this posting."
