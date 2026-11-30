@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import { Download, ExternalLink } from "lucide-react";
 import { prettyCompany, STATUS } from "../utils";
 import { api } from "../api";
-import { canShowTailoring, tailoringPresentation } from "../tailoring";
+import {
+  AI_TAILORING_FALLBACK_NOTICE, answersNeedingAi, canShowTailoring, mergeSuggestions, pipelineSummary,
+  tailoringPresentation,
+} from "../tailoring";
 
 const QUESTION_PREVIEW = 4;
 
@@ -56,9 +59,44 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
   const [answerError, setAnswerError] = useState("");
   const [tailoring, setTailoring] = useState([]);
   const [tailoringError, setTailoringError] = useState("");
+  const [tailoringNotice, setTailoringNotice] = useState("");
   const [savingEdit, setSavingEdit] = useState("");
   const [downloading, setDownloading] = useState(false);
   const toggle = <EngineToggle engine={engine} onChange={onEngineChange} />;
+
+  // The saved answers and edits come from /tailoring; the AI writes the bullets for answers the student has
+  // not edited yet (POST /rag/tailoring). If the AI cannot be used, the rule-based drafts stay.
+  async function loadTailoring(isCancelled = () => false) {
+    if (analysis?.engine !== "rag") {
+      setTailoring([]);
+      setTailoringError("");
+      setTailoringNotice("");
+      return;
+    }
+    try {
+      const rules = await api(`/tailoring/${encodeURIComponent(analysis.posting_id)}`);
+      const base = rules.suggestions || [];
+      const pending = answersNeedingAi(base);
+      let ai = null;
+      let notice = "";
+      if (pending.length) {
+        try {
+          ai = await api(`/rag/tailoring/${encodeURIComponent(analysis.posting_id)}`, {
+            method: "POST",
+            json: { answers: pending },
+          });
+        } catch {
+          notice = AI_TAILORING_FALLBACK_NOTICE;
+        }
+      }
+      if (isCancelled()) return;
+      setTailoring(mergeSuggestions(base, ai).map(tailoringPresentation));
+      setTailoringNotice(notice);
+      setTailoringError("");
+    } catch (err) {
+      if (!isCancelled()) setTailoringError(err.message);
+    }
+  }
 
   useEffect(() => {
     if (!analysis?.posting_id) return undefined;
@@ -75,25 +113,13 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
       } catch (err) {
         if (!cancelled) setAnswerError(err.message);
       }
-      if (analysis.engine !== "rag") {
-        if (!cancelled) {
-          setTailoring([]);
-          setTailoringError("");
-        }
-        return;
-      }
-      try {
-        const result = await api(`/tailoring/${encodeURIComponent(analysis.posting_id)}`);
-        if (!cancelled) setTailoring((result.suggestions || []).map(tailoringPresentation));
-      } catch (err) {
-        if (!cancelled) setTailoringError(err.message);
-      }
+      await loadTailoring(() => cancelled);
     }
     loadAnswers();
     return () => {
       cancelled = true;
     };
-  }, [analysis?.posting_id, analysis?.engine]);
+  }, [analysis?.posting_id, analysis?.engine]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function updateSuggestion(requirement, value) {
     setTailoring((current) => current.map((item) => (
@@ -162,6 +188,7 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
         json: { requirement: question.requirement, answer },
       });
       setAnswerMessage("Your answer was saved.");
+      loadTailoring(); // the AI drafts a resume bullet from the new answer
     } catch (err) {
       setAnswerError(err.message);
     } finally {
@@ -224,10 +251,10 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
             </div>
           </div>
           <h3>{analysis.score_label}</h3>
-          <p className="engine-note">Analysis mode: {analysis.engine === "rag" ? `AI (${analysis.model})` : "Rule-based"}.</p>
+          <p className="engine-note">Analysis mode: {analysis.engine === "rag" ? "AI (RAG)" : "Rule-based"}.</p>
           {analysis.engine === "rag" && (
             <p className="engine-note">
-              AI analysis by {analysis.model}.
+              {pipelineSummary(analysis)}
               {analysis.unverified_quotes_removed > 0 &&
                 ` ${analysis.unverified_quotes_removed} quote(s) not found in your resume were discarded.`}
             </p>
@@ -315,6 +342,7 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
           <p className="questions-hint">
             These suggestions use only answers you confirmed. Review or revise each one before accepting it.
           </p>
+          {tailoringNotice && <div className="banner banner-warning" role="status">{tailoringNotice}</div>}
           {tailoring.map((suggestion) => {
             const saving = savingEdit === suggestion.requirement;
             return (
@@ -335,6 +363,15 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
                         onChange={(event) => updateSuggestion(suggestion.requirement, event.target.value)}
                       />
                     ) : <p role="status">{suggestion.suggested_text}</p>}
+                    {suggestion.safe && suggestion.original && (
+                      <p className="tailoring-original">
+                        <span className="edit-label">Replaces or extends this line</span>
+                        {suggestion.original}
+                      </p>
+                    )}
+                    {suggestion.safe && suggestion.reason && suggestion.source === "rag" && (
+                      <p className="tailoring-reason">{suggestion.reason}</p>
+                    )}
                   </div>
                 </div>
                 {suggestion.safe && (

@@ -1,5 +1,31 @@
 # ai-workflow: RAG gap analysis
 
+## The pipeline the app runs (Components 1 and 2)
+
+```
+posting --fine-tuned RoBERTa--> structured JSON --GPT-5 nano judge--> checked list --GPT-5 mini + resume--> gap analysis
+          (Component 1)          8 fields          corrects              (Component 2)        status, resume quote,
+                                                   required/preferred                         question per gap
+```
+
+| Stage | Model | What it does | Code |
+|---|---|---|---|
+| Extract | fine-tuned **roberta-base** (run 4) | Reads the posting, returns `required_skills, preferred_skills, experience_level, tech_stack, responsibilities, education, company, location` | `internalign_rag/structured.py`, `ner.py` |
+| Embed | `all-MiniLM-L6-v2` | The structured fields (not the raw text) are embedded in a second FAISS store, used to match postings to a resume | `knowledge_base.build_structured_index` |
+| Judge | **GPT-5 nano** | Checks the structured output against the posting text: corrects required vs preferred, flags items that look wrong. It never adds, renames or removes | `structured_analysis.py` |
+| RAG | **GPT-5 mini** | Compares the checked requirements with the resume: status, exact resume quote, a specific question per gap. Also writes the tailoring bullets | `structured_analysis.py`, `tailoring.py` |
+| Guard | none (code) | A quote must really be in the resume, or the status becomes "Not found". Every requirement comes from the extractor, never from the model | `analysis.verify_requirements` |
+
+Fallbacks, in order: if the fine-tuned model is missing or finds no skills, GPT-4o-mini reads the whole posting (the older
+pipeline, `RAG_PIPELINE=direct` forces it); if the AI fails altogether, the web app switches to the rule-based analysis.
+
+Build the structured records and their index once, after `cli.py index`: `python ai-workflow/cli.py extract` (about 3 minutes
+for 322 postings). The model folder must be at `models/roberta-run4` or `RAG_NER_MODEL`.
+
+Measured (32 held-out test postings x 2 resumes): `evaluate_judge.py` scores the judge, `evaluate_pipeline.py` scores the
+whole pipeline.
+
+
 Retrieval-augmented analysis of a resume against internship postings. It sits
 next to the rule-based code in `backend/` and returns the same JSON shape, so the
 React dashboard can show both and the two methods can be compared.
@@ -61,6 +87,7 @@ Sign in, upload a resume, open a job, and choose **AI (RAG)** above the analysis
 | `GET /rag/status` | Is the index built, which model and embeddings are configured |
 | `GET /rag/matches?limit=10` | Postings closest to the active resume |
 | `GET /rag/analysis/{posting_id}` | RAG gap analysis, same shape as `/analysis/{posting_id}` |
+| `POST /rag/tailoring/{posting_id}` | Resume bullet suggestions `{ original, suggested, reason }` from the student's clarification answers. Contract, errors and a sample: [TAILORING_API.md](TAILORING_API.md) |
 
 Command-line versions, no web app needed:
 
@@ -90,6 +117,7 @@ ai-workflow/
     analysis.py            prompt, JSON parsing, quote verification, scoring
     router.py              FastAPI routes, mounted by backend/api.py
   tests/test_rag.py
+  tests/test_tailoring.py
 ```
 
 ## Known limits

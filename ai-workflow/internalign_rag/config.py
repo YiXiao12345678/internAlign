@@ -27,3 +27,15 @@ MAX_NEW_TOKENS = int(os.getenv("RAG_MAX_NEW_TOKENS", "1800"))
 TEMPERATURE = float(os.getenv("RAG_TEMPERATURE", "0.01"))
 
 MAX_RESUME_CHARS = int(os.getenv("RAG_MAX_RESUME_CHARS", "6000"))
+
+# ---- Structured pipeline: fine-tuned RoBERTa -> GPT-5 nano judge -> GPT-5 mini gap analysis
+# "structured" = the pipeline above; "direct" = the older one-model pipeline (GPT reads the whole posting).
+PIPELINE = os.getenv("RAG_PIPELINE", "structured").lower()
+NER_MODEL_PATH = Path(os.getenv("RAG_NER_MODEL", PROJECT_ROOT / "models" / "roberta-run4"))
+NER_MIN_SCORE = float(os.getenv("RAG_NER_MIN_SCORE", "0.5"))   # drop extracted spans the model is unsure about
+JUDGE_MODEL = os.getenv("RAG_JUDGE_MODEL", "gpt-5-nano")       # checks the structured output
+REASONING_MODEL = os.getenv("RAG_REASONING_MODEL", "gpt-5-mini")  # the RAG: gap analysis and tailoring
+REASONING_EFFORT = os.getenv("RAG_REASONING_EFFORT", "low")     # RAG model: minimal | low | medium | high
+JUDGE_EFFORT = os.getenv("RAG_JUDGE_EFFORT", "medium")         # judge: a small model needs more thinking to stay steady
+STRUCTURED_PATH = Path(os.getenv("RAG_STRUCTURED_PATH", PROJECT_ROOT / "data" / "structured_postings.jsonl"))
+STRUCTURED_DB_PATH = Path(os.getenv("RAG_STRUCTURED_DB_PATH", PROJECT_ROOT / "data" / "faiss_structured"))

@@ -62,6 +62,8 @@ def index(tmp_path, monkeypatch):
     postings_file.write_text("\n".join(json.dumps(p) for p in POSTINGS), encoding="utf-8")
     monkeypatch.setattr(config, "VECTOR_DB_PATH", tmp_path / "qdrant")
     monkeypatch.setattr(config, "POSTINGS_PATH", postings_file)
+    monkeypatch.setattr(config, "STRUCTURED_DB_PATH", tmp_path / "faiss_structured")
+    monkeypatch.setattr(config, "STRUCTURED_PATH", tmp_path / "structured.jsonl")
     knowledge_base.reset()
     knowledge_base.set_embeddings(DeterministicFakeEmbedding(size=32))
     knowledge_base.build_index()

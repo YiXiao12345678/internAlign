@@ -18,6 +18,7 @@ import PostingCard from "./components/PostingCard";
 import PostingDetail from "./components/PostingDetail";
 import ResumeView from "./components/ResumeView";
 import { greeting, initials, today } from "./utils";
+import { AI_ANALYSIS_FALLBACK_NOTICE, shouldFallBackToRules } from "./tailoring";
 
 const NAV = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -57,8 +58,9 @@ export default function Dashboard({ user, onLogout, onDeleteAccount }) {
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
   const [analysisNotice, setAnalysisNotice] = useState("");
-  // "rules" = keyword matching, "rag" = retrieval + language model (ai-workflow/)
-  const [engine, setEngine] = useState("rules");
+  // "rag" = retrieval + language model (ai-workflow/), the main engine. "rules" = keyword matching, used as
+  // the fallback whenever the AI cannot answer.
+  const [engine, setEngine] = useState("rag");
 
   // Load the posting catalog for browsing, even before a resume is uploaded.
   useEffect(() => {
@@ -130,9 +132,9 @@ export default function Dashboard({ user, onLogout, onDeleteAccount }) {
       } catch (err) {
         if (!cancelled) {
           setAnalysis(null);
-          if (engine === "rag" && err.status === 503) {
+          if (engine === "rag" && shouldFallBackToRules(err)) {
             setEngine("rules");
-            setAnalysisNotice("AI analysis is unavailable right now, so we switched to rule-based analysis.");
+            setAnalysisNotice(AI_ANALYSIS_FALLBACK_NOTICE);
           } else {
             setAnalysisError(err.message);
           }

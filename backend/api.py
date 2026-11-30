@@ -213,6 +213,20 @@ class ClarificationAnswerRequest(BaseModel):
         return value
 
 
+def _requirement_in_posting_text(requirement: str, posting: dict) -> bool:
+    """AI (RAG) analyses name requirements in the posting's own words ("Python", "Communication skills"),
+    which differ from the rule-based skill ids ("python"). Accept those too when the posting text really
+    states them. The parsed postings carry no full text, so it comes from the RAG index."""
+    try:
+        from internalign_rag import knowledge_base
+        from internalign_rag.analysis import is_in_posting
+
+        text = knowledge_base.posting_text(posting.get("id", ""))
+    except Exception:  # RAG folder / packages missing, or the index is not built
+        return False
+    return bool(text) and is_in_posting(requirement, text)
+
+
 def _clarification_payload(answer: ClarificationAnswer) -> dict:
     return {
         "requirement": answer.requirement,
@@ -253,8 +267,10 @@ def save_clarification_answer(
         raise HTTPException(status_code=404, detail="Posting not found")
 
     analysis_result = analyze_posting(posting, _require_resume(db, user).text)
-    valid_requirements = {item["requirement"] for item in analysis_result["requirements"]}
-    if request.requirement not in valid_requirements:
+    valid_requirements = {item["requirement"].lower() for item in analysis_result["requirements"]}
+    if request.requirement.lower() not in valid_requirements and not _requirement_in_posting_text(
+        request.requirement, posting
+    ):
         raise HTTPException(status_code=400, detail="That requirement is not part of this posting")
 
     answer = (
@@ -449,14 +465,29 @@ def save_tailoring_edit(
 # --------------------------------------------------------------------------
 # RAG workflow (ai-workflow/): /rag/status, /rag/matches, /rag/analysis/{posting_id}
 # Optional: the rest of the API keeps working if the folder or its packages are missing.
-def _rag_resume_text(user: User, db: Session) -> str:
-    return _require_resume(db, user).text
+def _rag_resume_text(user: User, db: Session, resume_id: int | None = None) -> str:
+    if resume_id is None:
+        return _require_resume(db, user).text
+    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user.id).first()
+    if not resume:  # someone else's resume looks exactly like a missing one
+        raise HTTPException(status_code=404, detail="Resume not found")
+    return resume.text
+
+
+def _rag_saved_answers(user: User, db: Session, posting_id: str) -> list[dict]:
+    rows = (
+        db.query(ClarificationAnswer)
+        .filter(ClarificationAnswer.user_id == user.id, ClarificationAnswer.posting_id == posting_id)
+        .order_by(ClarificationAnswer.requirement)
+        .all()
+    )
+    return [{"requirement": row.requirement, "answer": row.answer} for row in rows]
 
 
 try:
     sys.path.insert(0, str(config.PROJECT_ROOT / "ai-workflow"))
     from internalign_rag.router import build_router
 
-    app.include_router(build_router(get_current_user, get_db, _rag_resume_text))
+    app.include_router(build_router(get_current_user, get_db, _rag_resume_text, _rag_saved_answers))
 except ImportError as error:
     print(f"RAG routes not loaded: {error}")

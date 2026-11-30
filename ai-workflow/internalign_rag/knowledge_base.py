@@ -219,11 +219,78 @@ def posting_text(posting_id: str) -> str:
     return "\n".join(texts)
 
 
+# ---- the structured store: one document per posting, built from the extracted fields (Component 1)
+_structured_store = None
+_structured_path = None
+
+
+def structured_index_exists() -> bool:
+    return (Path(config.STRUCTURED_DB_PATH) / "index.faiss").exists()
+
+
+def build_structured_index(entries: list[dict]) -> int:
+    """Embed one document per posting. Each entry: posting_id, company, title, location, url, text (the fields)."""
+    global _structured_store, _structured_path
+    from langchain_community.vectorstores import FAISS
+    from langchain_core.documents import Document
+
+    documents = []
+    for entry in entries:
+        documents.append(
+            Document(
+                page_content=entry["text"],
+                metadata={
+                    "posting_id": entry["posting_id"], "company": entry.get("company", ""),
+                    "title": entry.get("title", ""), "location": entry.get("location", ""),
+                    "url": entry.get("url", ""), "chunk_index": 0,
+                },
+            )
+        )
+    if not documents:
+        raise ValueError("No structured records to index.")
+    store = FAISS.from_documents(documents, get_embeddings(), **_faiss_options())
+    Path(config.STRUCTURED_DB_PATH).mkdir(parents=True, exist_ok=True)
+    store.save_local(str(config.STRUCTURED_DB_PATH))
+    _structured_store = store
+    _structured_path = str(config.STRUCTURED_DB_PATH)
+    return len(documents)
+
+
+def _load_structured_store():
+    global _structured_store, _structured_path
+    from langchain_community.vectorstores import FAISS
+
+    target = str(config.STRUCTURED_DB_PATH)
+    if _structured_store is None or _structured_path != target:
+        _structured_store = FAISS.load_local(
+            target, get_embeddings(), allow_dangerous_deserialization=True, **_faiss_options()
+        )
+        _structured_path = target
+    return _structured_store
+
+
+def search_structured(query: str, k: int = 20) -> list[dict]:
+    """Top-k postings for `query`, searched over the structured fields (same result shape as `search`)."""
+    store = _load_structured_store()
+    results = []
+    for document, score in store.similarity_search_with_score(query, k=k):
+        meta = document.metadata
+        results.append(
+            {
+                "text": document.page_content, "score": float(score), "posting_id": meta.get("posting_id", ""),
+                "company": meta.get("company", ""), "title": meta.get("title", ""),
+                "location": meta.get("location", ""), "url": meta.get("url", ""), "chunk_index": 0,
+            }
+        )
+    return results
+
+
 def _by_chunk_index(item: tuple) -> int:
     return item[0]
 
 
-def match_postings(queries: list[str], top_postings: int = 10, chunks_per_query: int = 20) -> list[dict]:
+def match_postings(queries: list[str], top_postings: int = 10, chunks_per_query: int = 20,
+                   structured: bool | None = None) -> list[dict]:
     """
     Rank postings against a resume. Each query (a resume section) finds its
     closest chunks; a posting's score for a query is its best chunk, and the
@@ -231,10 +298,13 @@ def match_postings(queries: list[str], top_postings: int = 10, chunks_per_query:
     """
     if not queries:
         return []
+    if structured is None:  # use the structured store whenever it has been built
+        structured = structured_index_exists()
+    find = search_structured if structured else search
     best_per_query: dict[str, list[float]] = {}
     info: dict[str, dict] = {}
     for query_number, query in enumerate(queries):
-        for hit in search(query, k=chunks_per_query):
+        for hit in find(query, k=chunks_per_query):
             posting_id = hit["posting_id"]
             scores = best_per_query.setdefault(posting_id, [0.0] * len(queries))
             if hit["score"] > scores[query_number]:

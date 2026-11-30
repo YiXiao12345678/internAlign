@@ -14,14 +14,16 @@ AI-powered resume analysis and tailoring assistant for software internship appli
 | Clarification questions for every gap (nothing is invented) | Template-based |
 | Job ranking by fit (optional Component 3) | Working on top of gap analysis |
 | Dashboard UI wired to the API | Working |
-| RAG gap analysis (`ai-workflow/`): FAISS index of postings + GPT-4o-mini, every quote verified against the resume | Working (switch it on in the dashboard) |
-| DistilBERT extractor and DOCX/PDF export | Not started |
-| Fact-backed tailoring draft with review/accept controls | Working after clarification answers |
+| Fine-tuned RoBERTa extractor (Component 1): posting -> 8 structured fields, embedded in a second FAISS store | Working, `models/roberta-run4` (not in git, see SETUP.md) |
+| AI gap analysis (Component 2): RoBERTa -> GPT-5 nano judge -> GPT-5 mini, every quote verified against the resume | Working, the default engine; rule-based is the fallback |
+| Fact-backed tailoring: GPT-5 mini bullets from the student's answers, review/accept controls, DOCX export | Working |
 
 The rule-based parser and analysis are the **baseline** the fine-tuned extractor and the
 RAG pipeline are compared against. The dashboard has a Rule-based / AI (RAG) switch so you can see both.
 
 ## Run the whole project
+
+**Full step-by-step instructions, from installing tools to getting API keys, are in [SETUP.md](SETUP.md).** The short version follows.
 
 ### 1. Install once
 
@@ -72,10 +74,11 @@ Generate the secret with `python -c "import secrets; print(secrets.token_urlsafe
 python fetch_postings.py                   # collect postings  -> data/raw_postings.jsonl  (a few minutes)
 python -m backend.job_parser               # rule-based parse  -> data/parsed_postings.jsonl
 python ai-workflow/cli.py index            # embed + save FAISS -> data/faiss_index  (downloads a ~90 MB model the first time)
+python ai-workflow/cli.py extract          # RoBERTa reads every posting -> data/structured_postings.jsonl (needs models/roberta-run4)
 ```
 
 The dashboard's job list and the rule-based analysis read `parsed_postings.jsonl`. The AI
-analysis reads the FAISS index. Both come from `raw_postings.jsonl`, so run all three.
+analysis reads the FAISS index and the structured records. All come from `raw_postings.jsonl`, so run all four.
 
 ### 3. Start the app (two terminals, both from the project root)
 
@@ -94,11 +97,12 @@ override with `VITE_API_URL`. Restart the API after rebuilding the index.
 
 1. Sign up and log in.
 2. Upload a resume (PDF, DOCX or TXT, up to 5 MB). Your original file is kept untouched.
-3. Open **Job matches** and pick a posting. You get the rule-based analysis first.
-4. Click **AI (RAG)** above the analysis. It retrieves the posting from the index, asks
-   GPT-4o-mini, and shows the same layout. Expect a few seconds. The line "AI analysis by
-   gpt-4o-mini-..." confirms the model, and a note appears if any quote or requirement was
-   thrown out because it was not really in your resume or the posting.
+3. Open **Job matches** and pick a posting. The page starts on **AI (RAG)**: RoBERTa extracts the
+   requirements, GPT-5 nano checks them, GPT-5 mini compares them with your resume. Expect 20 to 30
+   seconds. A line above the result names the three stages, and a note appears if any quote was thrown
+   out because it was not really in your resume.
+4. Click **Rule-based** to compare with the keyword baseline. If the AI is ever unavailable, the page
+   switches to rule-based on its own and says so.
 
 No browser? The same pipeline runs from the command line:
 

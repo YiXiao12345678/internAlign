@@ -63,6 +63,37 @@ def _build_openai():
     )
 
 
+_openai_models: dict = {}
+
+
+def openai_model(name: str, effort: str | None = None):
+    """A specific OpenAI chat model by name (used for the GPT-5 judge and RAG models). Created once per name.
+
+    GPT-5 models take no temperature; `effort` (default RAG_REASONING_EFFORT) sets their reasoning effort.
+    """
+    import os
+
+    if not os.getenv("OPENAI_API_KEY"):
+        raise LLMNotConfigured(
+            "OPENAI_API_KEY is not set. Create a key at https://platform.openai.com/api-keys "
+            "and put it in .env as OPENAI_API_KEY=..."
+        )
+    effort = effort or config.REASONING_EFFORT
+    key = (name, effort)
+    if key not in _openai_models:
+        try:
+            from langchain_openai import ChatOpenAI
+        except ImportError:
+            raise LLMNotConfigured("Install langchain-openai to use the openai provider.")
+        if name.startswith("gpt-5") or name.startswith("o"):
+            _openai_models[key] = ChatOpenAI(model=name, reasoning_effort=effort, max_completion_tokens=16000)
+        else:
+            _openai_models[key] = ChatOpenAI(
+                model=name, temperature=config.TEMPERATURE, max_tokens=config.MAX_NEW_TOKENS
+            )
+    return _openai_models[key]
+
+
 def model_name() -> str:
     if config.LLM_PROVIDER == "huggingface":
         return config.HF_MODEL

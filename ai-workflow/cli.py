@@ -2,6 +2,7 @@
 Command-line access to the RAG workflow. Run from the project root:
 
     python ai-workflow/cli.py index
+    python ai-workflow/cli.py extract
     python ai-workflow/cli.py status
     python ai-workflow/cli.py search "backend python internship" [--posting-id ID]
     python ai-workflow/cli.py match --resume path/to/resume.pdf
@@ -16,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-from internalign_rag import analysis, config, knowledge_base, llm  # noqa: E402
+from internalign_rag import analysis, config, knowledge_base, llm, structured_analysis  # noqa: E402
 
 
 def read_resume(path: str) -> str:
@@ -30,6 +31,18 @@ def command_index(args):
     print(f"Indexed {count} chunks into {config.VECTOR_DB_PATH}")
 
 
+def command_extract(args):
+    from internalign_rag import structured
+
+    def show(done, total):
+        if done % 25 == 0 or done == total:
+            print(f"  {done}/{total}")
+
+    extracted, indexed = structured.build_structured_store(progress=show)
+    print(f"Extracted {extracted} new postings with {structured.model_tag()} -> {config.STRUCTURED_PATH}")
+    print(f"Embedded {indexed} structured records -> {config.STRUCTURED_DB_PATH}")
+
+
 def command_status(args):
     built = knowledge_base.index_exists()
     print(f"Index built:     {built}")
@@ -37,6 +50,9 @@ def command_status(args):
         print(f"Chunks:          {knowledge_base.chunk_count()}")
     print(f"Embedding model: {config.EMBEDDING_MODEL}")
     print(f"LLM:             {config.LLM_PROVIDER} / {llm.model_name()}")
+    print(f"Pipeline:        {config.PIPELINE} (extractor {config.NER_MODEL_PATH}, judge {config.JUDGE_MODEL}, "
+          f"RAG {config.REASONING_MODEL})")
+    print(f"Structured index built: {knowledge_base.structured_index_exists()}")
 
 
 def command_search(args):
@@ -54,7 +70,7 @@ def command_match(args):
 
 
 def command_analyze(args):
-    result = analysis.analyze(read_resume(args.resume), args.posting_id)
+    result = structured_analysis.run(read_resume(args.resume), args.posting_id)
     print(f"{result['company']} - {result['title']}  ({result['model']})")
     print(f"Score: {result['score']} ({result['score_label']})  {result['summary']}")
     print(f"Unverified quotes removed: {result['unverified_quotes_removed']}")
@@ -71,6 +87,9 @@ def main():
 
     index = commands.add_parser("index", help="Embed the collected postings and save the FAISS index (replaces any existing one)")
     index.set_defaults(handler=command_index)
+
+    extract = commands.add_parser("extract", help="Run the fine-tuned RoBERTa on every posting and embed the structured fields")
+    extract.set_defaults(handler=command_extract)
 
     status = commands.add_parser("status", help="Show index and model settings")
     status.set_defaults(handler=command_status)

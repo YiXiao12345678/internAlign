@@ -1,0 +1,59 @@
+{
+  "request": {
+    "answers": [
+      {
+        "requirement": "Docker",
+        "answer": "Yes, I containerized my Flask app with Docker for my class project and ran it locally with docker compose."
+      },
+      {
+        "requirement": "Kubernetes",
+        "answer": "I have basic exposure to Kubernetes from a tutorial."
+      },
+      {
+        "requirement": "Python",
+        "answer": "I used Python in my Flask app and to write grading scripts as a teaching assistant."
+      }
+    ]
+  },
+  "response": {
+    "engine": "rag",
+    "model": "gpt-4o-mini-2024-07-18",
+    "posting_id": "greenhouse:drweng:7997729",
+    "company": "drweng",
+    "title": "Platform Engineer Intern",
+    "suggestions": [
+      {
+        "requirement": "Docker",
+        "answer": "Yes, I containerized my Flask app with Docker for my class project and ran it locally with docker compose.",
+        "original": null,
+        "suggested": "Containerized a Flask app with Docker for a class project and ran it locally with docker compose.",
+        "reason": "This directly addresses the requirement for exposure to Docker.",
+        "safe": true,
+        "status": "suggested",
+        "source": "rag"
+      },
+      {
+        "requirement": "Kubernetes",
+        "answer": "I have basic exposure to Kubernetes from a tutorial.",
+        "original": null,
+        "suggested": null,
+        "reason": "No safe resume suggestion generated because this answer does not confirm substantial experience.",
+        "safe": false,
+        "status": "no_safe_suggestion",
+        "source": null
+      },
+      {
+        "requirement": "Python",
+        "answer": "I used Python in my Flask app and to write grading scripts as a teaching assistant.",
+        "original": null,
+        "suggested": "Utilized Python in a Flask app and to write grading scripts as a teaching assistant.",
+        "reason": "This demonstrates hands-on experience with Python, fulfilling the requirement.",
+        "safe": true,
+        "status": "suggested",
+        "source": "rag"
+      }
+    ],
+    "suggested_count": 2,
+    "note": null
+  }
+}

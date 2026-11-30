@@ -1486,3 +1486,14 @@ button {
   font-size: 0.8rem;
   color: #6f6a88;
 }
+
+.tailoring-original,
+.tailoring-reason {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+  color: #666666;
+}
+
+.tailoring-original .edit-label {
+  display: block;
+}
