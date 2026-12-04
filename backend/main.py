@@ -2,6 +2,7 @@ import sys
 from backend.resume_parser import extract_resume_text
 
 
+# Prints the sections of one resume file
 def main():
     if len(sys.argv) != 2:
         print("Usage: python -m backend.main path/to/resume.pdf")

@@ -3,11 +3,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 
 import { api, ApiError, session, setUnauthorizedHandler } from "./api.js";
 
-// Node has no localStorage; a Map-backed stand-in is enough for the session helpers.
-// (api.js only reads localStorage when a function is called, so defining it after the import is fine.)
 const store = new Map();
-// defineProperty (not plain assignment) because newer Node versions ship their own
-// read-only `localStorage` global, which a plain assignment cannot replace.
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
   writable: true,
@@ -21,6 +17,7 @@ Object.defineProperty(globalThis, "localStorage", {
 const realFetch = globalThis.fetch;
 let calls;
 
+// Replaces fetch with a fake that records calls
 function mockFetch(handler) {
   calls = [];
   globalThis.fetch = async (url, options) => {
@@ -29,6 +26,7 @@ function mockFetch(handler) {
   };
 }
 
+// Builds a fake JSON response
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
@@ -158,7 +156,6 @@ describe("api()", () => {
   });
 
   it("reports a timeout separately from an unreachable server", async () => {
-    // Real fetch rejects with an AbortError when the controller aborts; simulate that.
     mockFetch((_url, options) => {
       return new Promise((_resolve, reject) => {
         options.signal.addEventListener("abort", () => {

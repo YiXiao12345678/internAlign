@@ -1,29 +1,3 @@
-"""
-Compare ways of extracting the 8 entity types from a posting, on the SAME test postings and with
-the SAME scoring code as finetune/evaluate_ner.py.
-
-    python finetune/compare_extractors.py --model models/roberta-run4          # all approaches
-    python finetune/compare_extractors.py --skip-llm --model models/roberta-run4  # no API calls
-    python finetune/compare_extractors.py --llm gpt-4o-mini                      # one LLM only
-
-Approaches
-  rules         keyword and pattern rules (no learning): section headings from ner_text decide
-                required / preferred / duty, a technology list finds skills, regexes find
-                degrees, student status and GPA, the posting's own company / location fields
-                find COMPANY and LOCATION
-  gpt-4o-mini   one prompt per posting, JSON answer, temperature 0
-  gpt-5-mini    same prompt, reasoning model (reasoning tokens are billed as output)
-  fine-tuned    the RoBERTa model passed with --model (with the whole-line responsibility rule)
-
-How a prediction is scored: every approach must give (label, text) pairs or character spans.
-They are turned into word tags over the same words as the gold data, so the scores are
-comparable. LLM answers are text only, so each text is searched for in the posting, in reading
-order; COMPANY and LOCATION texts are marked at every place they appear (that is how the gold
-data was labeled). A text that cannot be found in the posting counts as a missed span.
-
-Costs are computed from the token counts the API returns and the prices below (USD per
-1 million tokens). Raw answers are cached in data/eval/llm_cache/, so re-running costs nothing.
-"""
 import argparse
 import json
 import os
@@ -36,15 +10,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ai-workflow"))
 sys.path.insert(0, str(ROOT / "finetune"))
-import evaluate_ner as E  # noqa: E402
-from internalign_rag import ner_text  # noqa: E402
+import evaluate_ner as E
+from internalign_rag import ner_text
 
 LABELS = E.LABELS
-PRICES = {  # (input, output) USD per 1M tokens
+PRICES = {
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-5-mini": (0.25, 2.00),
 }
-LIST_ONCE_LABELS = ("COMPANY", "LOCATION")  # the gold data marks every mention of these
+LIST_ONCE_LABELS = ("COMPANY", "LOCATION")
 
 PROMPT = """You extract structured information from a software internship posting.
 Return JSON: {"entities": [{"label": "...", "text": "..."}, ...]}
@@ -72,8 +46,7 @@ Posting:
 """
 
 
-# ---------------------------------------------------------------- data
-
+# Loads the test postings with their text and gold spans
 def load_test_rows():
     rows = E.read_jsonl(ROOT / "data" / "ner" / "test.jsonl")
     with open(ROOT / "data" / "annotations" / "final_export_labelled.json", "r", encoding="utf-8") as handle:
@@ -95,8 +68,8 @@ def load_test_rows():
     return postings
 
 
+# char_spans: list of (label, start, end)
 def spans_to_tags(postings_item, char_spans):
-    """char_spans: list of (label, start, end). Overlapping spans are dropped (first one wins)."""
     ordered = sorted(char_spans, key=span_start)
     kept = []
     last_end = -1
@@ -117,11 +90,10 @@ def spans_to_tags(postings_item, char_spans):
     return tags
 
 
+# Sort key: span position
 def span_start(span):
     return (span[1], span[2])
 
-
-# ---------------------------------------------------------------- rule-based extractor
 
 CASE_TECH = [
     "Python", "Java", "JavaScript", "TypeScript", "C++", "C#", "C/C++", "Go", "Golang", "Rust", "Ruby", "Swift",
@@ -158,10 +130,12 @@ PLACE = re.compile(r"\b([A-Z][a-z]+(?: [A-Z][a-z]+)*, (?:[A-Z]{2}|[A-Z][a-z]+))\
 BULLET = re.compile(r"^[\s\-\*•·●▪‣◦–—>]+")
 
 
+# Builds the pattern for one technology term
 def tech_pattern(term):
     return re.compile(r"(?<![\w+#./])" + re.escape(term) + r"(?![\w+#]|\.\w)")
 
 
+# Builds all technology patterns for the rule baseline
 def build_tech_patterns():
     patterns = []
     for term in CASE_TECH:
@@ -174,6 +148,7 @@ def build_tech_patterns():
 TECH_PATTERNS = build_tech_patterns()
 
 
+# Builds a flexible pattern for a company name
 def company_pattern(name):
     letters = re.sub(r"[^A-Za-z0-9]", "", name)
     if not letters:
@@ -184,6 +159,7 @@ def company_pattern(name):
     return re.compile(r"(?<![A-Za-z0-9])" + r"[\s\-]?".join(pieces) + r"(?![A-Za-z0-9])", re.IGNORECASE)
 
 
+# Extracts spans from one posting with hand-written rules
 def rule_extract(item):
     text = item["text"]
     spans = []
@@ -200,7 +176,6 @@ def rule_extract(item):
             if words_in_line >= 4 and not body.rstrip().endswith(":"):
                 spans.append(("RESPONSIBILITY", body_start, body_end))
             continue
-        # education, status, gpa: any section except company text
         for match in GPA.finditer(body):
             spans.append(("EDUCATION", body_start + match.start(), body_start + match.start() + len(match.group().rstrip(" ."))))
         gpa_hit = GPA.search(body) is not None
@@ -231,9 +206,8 @@ def rule_extract(item):
     return resolve_rule_overlaps(spans)
 
 
+# Priority when two spans overlap: duty > education > experience > skills > company > location
 def resolve_rule_overlaps(spans):
-    """Priority when two spans overlap: duty > education > experience > skills > company > location.
-    A longer span beats a shorter one of the same priority."""
     order = {"RESPONSIBILITY": 0, "EDUCATION": 1, "EXPERIENCE_LEVEL": 2, "TECH_STACK": 3, "REQUIRED_SKILL": 3,
              "PREFERRED_SKILL": 3, "COMPANY": 4, "LOCATION": 5}
     ranked = sorted(spans, key=lambda span: (order[span[0]], -(span[2] - span[1]), span[1]))
@@ -249,11 +223,8 @@ def resolve_rule_overlaps(spans):
     return kept
 
 
-# ---------------------------------------------------------------- few-shot examples
-
+# Pick short excerpts from TRAIN postings (never test) with their gold entities
 def example_chunks():
-    """Pick short excerpts from TRAIN postings (never test) with their gold entities.
-    One excerpt must contain TECH_STACK; the others are chosen for covering many labels, one per company."""
     with open(ROOT / "data" / "annotations" / "final_export_labelled.json", "r", encoding="utf-8") as handle:
         export = json.load(handle)
     candidates = []
@@ -310,20 +281,23 @@ def example_chunks():
     return chosen
 
 
+# Sort key: span start
 def result_start(result):
     return result["value"]["start"]
 
 
+# Returns one excerpt of a text
 def end_chunk_text(text, begin, end):
     return text[begin:end]
 
 
+# Sort key: label variety, then shortness
 def candidate_score(candidate):
     return (len(candidate["labels"]), -len(candidate["text"]))
 
 
+# COMPANY and LOCATION are listed once per excerpt, as the prompt asks
 def dedupe_once_labels(entities):
-    """COMPANY and LOCATION are listed once per excerpt, as the prompt asks."""
     seen = set()
     result = []
     for label, snippet in entities:
@@ -335,6 +309,7 @@ def dedupe_once_labels(entities):
     return result
 
 
+# Writes the worked examples used in few-shot prompts
 def few_shot_text():
     parts = ["Worked examples (excerpts of other postings, with the correct answer):"]
     number = 1
@@ -345,10 +320,8 @@ def few_shot_text():
     return "\n\n".join(parts) + "\n\n"
 
 
-# ---------------------------------------------------------------- LLM extractor
-
+# One API call
 def call_llm(model, posting_text, examples=""):
-    """One API call. Returns (answer_json_text, input_tokens, output_tokens)."""
     from openai import OpenAI
     client = OpenAI()
     options = {
@@ -366,12 +339,13 @@ def call_llm(model, posting_text, examples=""):
             reply = client.chat.completions.create(**options)
             return (reply.choices[0].message.content or "", reply.usage.prompt_tokens,
                     reply.usage.completion_tokens)
-        except Exception as error:  # noqa: BLE001 - retry on any API error, then give up
+        except Exception as error:
             print("  API error:", str(error)[:120])
             time.sleep(5 * (attempt + 1))
     return "", 0, 0
 
 
+# Runs a GPT extractor over the postings, using the cache
 def run_llm(model, postings, few_shot=False):
     cache_dir = ROOT / "data" / "eval" / "llm_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -402,8 +376,8 @@ def run_llm(model, postings, few_shot=False):
     return cache, usage
 
 
+# Turn the LLM's (label, text) list into character spans
 def locate_entities(item, answer):
-    """Turn the LLM's (label, text) list into character spans. Returns (spans, not_found)."""
     try:
         entities = json.loads(answer).get("entities", [])
     except (ValueError, AttributeError):
@@ -444,8 +418,8 @@ def locate_entities(item, answer):
     return resolve_llm_overlaps(spans), not_found
 
 
+# Skills / duties keep their place; company and location only fill gaps (gold: duty wins)
 def resolve_llm_overlaps(spans):
-    """Skills / duties keep their place; company and location only fill gaps (gold: duty wins)."""
     first = []
     second = []
     for span in spans:
@@ -465,8 +439,7 @@ def resolve_llm_overlaps(spans):
     return kept
 
 
-# ---------------------------------------------------------------- scoring
-
+# Scores one method's tags against the gold labels
 def score_method(postings, tag_lists):
     per_posting = []
     for item, tags in zip(postings, tag_lists):
@@ -479,8 +452,8 @@ def score_method(postings, tag_lists):
     return per_posting, total
 
 
+# 95% interval of F1(a) - F1(b), resampling postings (strict)
 def paired_bootstrap(per_a, per_b, rounds=1000, seed=152):
-    """95% interval of F1(a) - F1(b), resampling postings (strict)."""
     rng = random.Random(seed)
     size = len(per_a)
     values = []
@@ -496,8 +469,9 @@ def paired_bootstrap(per_a, per_b, rounds=1000, seed=152):
     return values[int(0.025 * rounds)], values[int(0.975 * rounds) - 1]
 
 
+# Compares all extractors and writes the report
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="Compare ways of extracting the 8 entity types from a posting, on the SAME test postings and with the ...")
     parser.add_argument("--model", help="folder of the fine-tuned model (unzipped)")
     parser.add_argument("--llm", action="append", help="LLM to run (default: gpt-4o-mini and gpt-5-mini)")
     parser.add_argument("--skip-llm", action="store_true")
@@ -506,8 +480,8 @@ def main():
 
     postings = load_test_rows()
     print(f"{len(postings)} test postings")
-    methods = {}   # name -> tag lists
-    notes = {}     # name -> extra info
+    methods = {}
+    notes = {}
 
     rule_tags = []
     for item in postings:

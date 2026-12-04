@@ -1,6 +1,7 @@
 import { FileText, Upload } from "lucide-react";
 import { formatDate } from "../utils";
 
+// Shows the uploaded resume or an upload prompt
 export default function ResumeView({ resume, onPickFile, uploading, onDeleteAccount }) {
   if (!resume) {
     return (

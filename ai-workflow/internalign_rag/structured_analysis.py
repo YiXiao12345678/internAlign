@@ -1,18 +1,3 @@
-"""
-The structured RAG pipeline (Components 1 and 2):
-
-    posting --RoBERTa--> structured JSON --GPT-5 nano judge--> checked list --GPT-5 mini + resume--> gap analysis
-
-1. The fine-tuned RoBERTa reads the posting and returns the structured record (structured.py).
-2. A judge (GPT-5 nano) checks that record against the posting text. It corrects required / preferred, the
-   extractor's weakest point, and flags items that look like fragments or perks. It never adds, renames or removes.
-3. The RAG model (GPT-5 mini) compares the checked requirements with the resume and returns status, resume quotes
-   and a question per gap. The same truthfulness guards as before run last: a quote must really be in the resume,
-   or the status becomes "Not found", and every requirement comes from the extractor, never from the model.
-
-`run()` is what the API calls. If the extractor is unavailable, or finds nothing, it falls back to the older
-pipeline in which one GPT model reads the whole posting (analysis.analyze).
-"""
 from __future__ import annotations
 
 import json
@@ -73,6 +58,7 @@ RESUME:
 MAX_JUDGE_POSTING_CHARS = 9000
 
 
+# Writes the requirements as a numbered list
 def numbered(items: list[dict]) -> str:
     lines = []
     for number, item in enumerate(items, start=1):
@@ -80,13 +66,8 @@ def numbered(items: list[dict]) -> str:
     return "\n".join(lines)
 
 
+# Apply the judge's decisions
 def apply_judge(items: list[dict], reply_text: str) -> tuple[list[dict], dict]:
-    """Apply the judge's decisions. It corrects required / preferred; items it doubts are only flagged.
-
-    Removing items was tried and measured on the validation split: most of what the judge wanted to remove was a
-    real requirement, so removal lowered recall. Correcting importance raised its accuracy, so only that is applied.
-    The judge never adds or renames an item.
-    """
     try:
         start = reply_text.find("{")
         end = reply_text.rfind("}")
@@ -121,8 +102,8 @@ def apply_judge(items: list[dict], reply_text: str) -> tuple[list[dict], dict]:
     return checked, {"status": "checked", "reason": "", "flagged": flagged, "relabelled": relabelled}
 
 
+# Ask the judge to check the extracted requirements
 def judge_structured(items: list[dict], posting_text: str, judge) -> tuple[list[dict], dict]:
-    """Ask the judge to check the extracted requirements. A failing judge never stops the analysis."""
     if not items:
         return items, {"status": "checked", "reason": "", "flagged": [], "relabelled": 0}
     prompt = JUDGE_PROMPT.format(posting=posting_text[:MAX_JUDGE_POSTING_CHARS], items=numbered(items))
@@ -130,12 +111,13 @@ def judge_structured(items: list[dict], posting_text: str, judge) -> tuple[list[
         reply = llm.ask(prompt, llm=judge)
     except llm.LLMNotConfigured:
         raise
-    except Exception as error:  # noqa: BLE001 - the judge is a safety net, not a dependency
+    except Exception as error:
         return items, {"status": "skipped", "reason": f"The judge request failed: {str(error)[:120]}",
                        "flagged": [], "relabelled": 0}
     return apply_judge(items, reply)
 
 
+# Summarizes the posting fields given to the gap analysis
 def posting_context(metadata: dict, record: dict) -> str:
     lines = [f"{metadata.get('company', '') or record.get('company', '')} - {metadata.get('title', '')}"]
     if record.get("experience_level"):
@@ -149,6 +131,7 @@ def posting_context(metadata: dict, record: dict) -> str:
     return "\n".join(lines)
 
 
+# Returns the OpenAI model, or nothing if it is not configured
 def _model_or_none(name: str):
     try:
         return llm.openai_model(name)
@@ -156,8 +139,8 @@ def _model_or_none(name: str):
         return None
 
 
+# The full structured pipeline for one posting
 def analyze_structured(resume_text: str, posting_id: str, judge=None, rag=None, ner=None) -> dict:
-    """The full structured pipeline for one posting. Raises structured.NerNotAvailable if the extractor is missing."""
     metadata = knowledge_base.posting_metadata(posting_id)
     if metadata is None:
         raise KeyError(posting_id)
@@ -178,8 +161,6 @@ def analyze_structured(resume_text: str, posting_id: str, judge=None, rag=None, 
     )
     reply = llm.ask(prompt, llm=rag_model)
     data = analysis.parse_json_reply(reply)
-    # Match the model's answers to the checked list by item number (then by name). Every checked requirement is
-    # reported under its own name; one the model skipped or renamed is never lost, it just has no evidence.
     by_item = {}
     by_name = {}
     for entry in data["requirements"]:
@@ -195,7 +176,7 @@ def analyze_structured(resume_text: str, posting_id: str, judge=None, rag=None, 
         entry = by_item.get(number) or by_name.get(item["requirement"].lower())
         entry = dict(entry) if entry else {"status": analysis.NOT_FOUND, "evidence": []}
         entry["requirement"] = item["requirement"]
-        entry["importance"] = item["importance"]  # the checked list decides required / preferred
+        entry["importance"] = item["importance"]
         ordered.append(entry)
     ungrounded = 0
     results, removed = analysis.verify_requirements(ordered, resume_text)
@@ -241,12 +222,13 @@ def analyze_structured(resume_text: str, posting_id: str, judge=None, rag=None, 
     }
 
 
+# Checks whether the RoBERTa pipeline should be used
 def use_structured_pipeline() -> bool:
     return config.PIPELINE == "structured" and config.LLM_PROVIDER == "openai"
 
 
+# What the API calls: the structured pipeline, or the older one when the extractor is unavailable
 def run(resume_text: str, posting_id: str) -> dict:
-    """What the API calls: the structured pipeline, or the older one when the extractor is unavailable."""
     if use_structured_pipeline():
         try:
             return analyze_structured(resume_text, posting_id)

@@ -1,11 +1,11 @@
-"""One end-to-end pass through the whole API, the way the dashboard uses it."""
 from pathlib import Path
 
 from tests.helpers import RESUME
 
 
+# Tests that full flow
 def test_full_flow(client, auth):
-    assert client.get("/matches", headers=auth).status_code == 404  # no resume yet
+    assert client.get("/matches", headers=auth).status_code == 404
 
     upload = client.post("/resume", headers=auth, files={"file": ("resume.txt", RESUME.encode(), "text/plain")})
     assert upload.status_code == 201
@@ -23,6 +23,7 @@ def test_full_flow(client, auth):
     assert client.get("/analysis/nope", headers=auth).status_code == 404
 
 
+# Tests that clarification answers are saved and isolated
 def test_clarification_answers_are_saved_and_isolated(client, make_user):
     first = make_user("first")
     second = make_user("second")
@@ -55,10 +56,10 @@ def test_clarification_answers_are_saved_and_isolated(client, make_user):
     assert len(answers) == 1
     assert answers[0]["answer"].startswith("I used Rust in a course project")
 
-    # A different user cannot see the first user's answer.
     assert client.get("/clarifications/t:1", headers=second["headers"]).json()["answers"] == []
 
 
+# Tests that clarification answers reject empty or unknown requirements
 def test_clarification_answers_reject_empty_or_unknown_requirements(client, auth_with_resume):
     empty = client.post(
         "/clarifications/t:1",
@@ -74,6 +75,7 @@ def test_clarification_answers_reject_empty_or_unknown_requirements(client, auth
     assert unknown.status_code == 400
 
 
+# Tests that tailoring draft uses only saved answers and persists review
 def test_tailoring_draft_uses_only_saved_answers_and_persists_review(client, auth_with_resume):
     saved = client.post(
         "/clarifications/t:1",
@@ -105,6 +107,7 @@ def test_tailoring_draft_uses_only_saved_answers_and_persists_review(client, aut
     assert refreshed["accepted"] is True
 
 
+# Tests that tailoring rejects unconfirmed facts
 def test_tailoring_rejects_unconfirmed_facts(client, auth_with_resume):
     response = client.post(
         "/tailoring/t:1",
@@ -114,6 +117,7 @@ def test_tailoring_rejects_unconfirmed_facts(client, auth_with_resume):
     assert response.status_code == 400
 
 
+# Tests that tailoring does not generate or accept negative answers
 def test_tailoring_does_not_generate_or_accept_negative_answers(client, auth_with_resume):
     saved = client.post(
         "/clarifications/t:1",
@@ -130,6 +134,7 @@ def test_tailoring_does_not_generate_or_accept_negative_answers(client, auth_wit
     assert suggestion["accepted"] is False
 
 
+# Tests that tailoring docx exports original and only accepted safe edits
 def test_tailoring_docx_exports_original_and_only_accepted_safe_edits(client, auth_with_resume):
     for requirement, answer in {
         "python": "I built a Python validation tool for a lab project.",
@@ -168,6 +173,7 @@ def test_tailoring_docx_exports_original_and_only_accepted_safe_edits(client, au
     assert Path(resume_path).read_bytes() == original_bytes
 
 
+# Tests that tailoring docx requires an accepted suggestion
 def test_tailoring_docx_requires_an_accepted_suggestion(client, auth_with_resume):
     saved = client.post(
         "/clarifications/t:1",

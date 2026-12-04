@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { logoColor, prettyCompany } from "../utils";
 
+// Card for one posting
 export default function PostingCard({ posting, selected, onSelect }) {
   const company = prettyCompany(posting.company);
   const skillCount = posting.required_skills?.length || 0;

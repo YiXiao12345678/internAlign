@@ -22,3 +22,13 @@ lxml==6.1.3
 
 # Posting collection (fetch_postings.py)
 certifi
+
+# Label Studio (annotation only; the app does not need it). Keep it out of the app's .venv: it has its own
+# environment, so it is listed here as instructions rather than as a package to install with this file
+#   Tested with Label Studio 1.23.2 on Python 3.12. From the project root:
+#     python3 -m venv .label_venv
+#     source .label_venv/bin/activate
+#     pip install label-studio==1.23.2
+#     label-studio start                     # opens http://localhost:8080 ; stop with Ctrl+C, then `deactivate`
+#   Labeling setup: annotation/label_config.xml. Tasks to import: annotation/import_labelling.json
+#   Both files are git-ignored but included in the project zip

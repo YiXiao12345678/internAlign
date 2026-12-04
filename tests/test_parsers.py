@@ -23,6 +23,7 @@ POSTING = {
 }
 
 
+# Tests that posting sections and required vs preferred
 def test_posting_sections_and_required_vs_preferred():
     parsed = parse_posting(POSTING)
     assert "python" in parsed["required_skills"]
@@ -31,6 +32,7 @@ def test_posting_sections_and_required_vs_preferred():
     assert "Build services in Go or C++" in parsed["responsibilities"]
 
 
+# Tests that bare bullets are dropped
 def test_bare_bullets_are_dropped():
     sections = split_posting_sections(POSTING["text"])
     assert "" not in sections["responsibilities"]
@@ -43,6 +45,7 @@ RESUME = (
 )
 
 
+# Tests that resume sections
 def test_resume_sections():
     sections = split_sections(RESUME)
     assert sections["skills"] == ["Python, Java, SQL"]
@@ -50,6 +53,7 @@ def test_resume_sections():
     assert "projects" in sections
 
 
+# Tests that resume txt upload and errors
 def test_resume_txt_upload_and_errors():
     assert "Python" in extract_text_from_bytes(RESUME.encode(), "resume.txt")
     for data, name in [(b"", "r.txt"), (b"hello", "r.txt"), (RESUME.encode(), "r.exe")]:

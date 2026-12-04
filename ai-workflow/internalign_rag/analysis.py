@@ -1,16 +1,3 @@
-"""
-RAG gap analysis (Component 2).
-
-1. Retrieve the most relevant chunks of the chosen posting from the vector store.
-2. Ask the language model to list the posting's requirements and compare each
-   with the resume, quoting the resume line that proves it.
-3. Check every quote against the real resume text. A requirement the model
-   claims is supported, but cannot back with a real resume line, is downgraded
-   to "Not found". This is the truthfulness guard: nothing unsupported survives.
-
-The result has the same shape as backend/gap_analysis.analyze_posting, so the
-existing dashboard can display it and the two methods can be compared.
-"""
 from __future__ import annotations
 
 import json
@@ -63,11 +50,11 @@ RESUME:
 
 
 class AnalysisError(Exception):
-    """Raised when the model's reply cannot be turned into an analysis."""
+    pass
 
 
+# Split a resume into a few text blocks, used as retrieval queries
 def resume_queries(resume_text: str, max_queries: int = 6, block_chars: int = 700) -> list[str]:
-    """Split a resume into a few text blocks, used as retrieval queries."""
     blocks = []
     current = ""
     for paragraph in re.split(r"\n\s*\n", resume_text):
@@ -86,8 +73,8 @@ def resume_queries(resume_text: str, max_queries: int = 6, block_chars: int = 70
     return result
 
 
+# The most relevant chunks of one posting, in reading order
 def retrieve_posting_context(posting_id: str) -> list[dict]:
-    """The most relevant chunks of one posting, in reading order."""
     chosen: dict[int, dict] = {}
     for query in POSTING_QUERIES:
         for hit in knowledge_base.search(query, k=4, posting_id=posting_id):
@@ -98,12 +85,13 @@ def retrieve_posting_context(posting_id: str) -> list[dict]:
     return ordered[:MAX_POSTING_CHUNKS]
 
 
+# Lowercases text and keeps only letters, digits, plus and hash
 def _normalize(text: str) -> str:
     return re.sub(r"[^a-z0-9+#]+", " ", text.lower()).strip()
 
 
+# True if `quote` really appears in the resume (ignoring case, bullets and spacing)
 def is_in_resume(quote: str, resume_text: str) -> bool:
-    """True if `quote` really appears in the resume (ignoring case, bullets and spacing)."""
     needle = _normalize(quote)
     if len(needle) < 3:
         return False
@@ -113,10 +101,12 @@ def is_in_resume(quote: str, resume_text: str) -> bool:
 _FILLER_WORDS = {"and", "the", "for", "with", "from", "that", "this", "into", "such", "related"}
 
 
+# Splits text into normalized words
 def _words(text: str) -> list[str]:
     return _normalize(text).split()
 
 
+# Checks that a requirement really appears in the posting
 def is_in_posting(requirement: str, posting_text: str) -> bool:
     posting_words = _words(posting_text)
     exact = set(posting_words)
@@ -139,8 +129,8 @@ def is_in_posting(requirement: str, posting_text: str) -> bool:
     return wanted > 0
 
 
+# Drop requirements the posting never states (the model echoing the resume back)
 def keep_grounded_requirements(raw_requirements: list, posting_text: str) -> tuple[list, int]:
-    """Drop requirements the posting never states (the model echoing the resume back)."""
     kept = []
     dropped = 0
     for item in raw_requirements:
@@ -154,8 +144,8 @@ def keep_grounded_requirements(raw_requirements: list, posting_text: str) -> tup
     return kept, dropped
 
 
+# Pull the JSON object out of a model reply, tolerating code fences and extra prose
 def parse_json_reply(reply: str) -> dict:
-    """Pull the JSON object out of a model reply, tolerating code fences and extra prose."""
     start = reply.find("{")
     end = reply.rfind("}")
     if start == -1 or end <= start:
@@ -169,8 +159,8 @@ def parse_json_reply(reply: str) -> dict:
     return data
 
 
+# Short lines look like a skills list; longer ones describe work actually done
 def _evidence_type(lines: list[str]) -> str | None:
-    """Short lines look like a skills list; longer ones describe work actually done."""
     if not lines:
         return None
     for line in lines:
@@ -179,8 +169,8 @@ def _evidence_type(lines: list[str]) -> str | None:
     return "listed"
 
 
+# Clean the model's requirements and enforce the truthfulness rule
 def verify_requirements(raw_requirements: list, resume_text: str) -> tuple[list[dict], int]:
-    """Clean the model's requirements and enforce the truthfulness rule."""
     results = []
     removed = 0
     seen = set()
@@ -255,6 +245,7 @@ def verify_requirements(raw_requirements: list, resume_text: str) -> tuple[list[
     return results, removed
 
 
+# Computes the weighted match score from the requirement statuses
 def score_requirements(results: list[dict]) -> int | None:
     total = 0.0
     earned = 0.0
@@ -267,8 +258,8 @@ def score_requirements(results: list[dict]) -> int | None:
     return round(100 * earned / total)
 
 
+# Turns a score into a short label
 def score_label(score: int | None) -> str:
-    # Same bands as backend/gap_analysis.score_label, so both methods read alike.
     if score is None:
         return "Not enough detail"
     if score >= 85:
@@ -280,11 +271,13 @@ def score_label(score: int | None) -> str:
     return "Stretch"
 
 
+# Orders required items and biggest gaps first
 def _sort_key(result: dict) -> tuple:
     order = {NOT_FOUND: 0, PARTIAL: 1, SUPPORTED: 2}
     return (result["importance"] != "required", order[result["status"]], result["requirement"])
 
 
+# Fills the gap analysis prompt with posting excerpts and the resume
 def build_prompt(context: list[dict], resume_text: str) -> str:
     excerpts = []
     for hit in context:
@@ -296,8 +289,8 @@ def build_prompt(context: list[dict], resume_text: str) -> str:
     )
 
 
+# Run the full RAG gap analysis for one posting
 def analyze(resume_text: str, posting_id: str, model=None) -> dict:
-    """Run the full RAG gap analysis for one posting."""
     metadata = knowledge_base.posting_metadata(posting_id)
     if metadata is None:
         raise KeyError(posting_id)

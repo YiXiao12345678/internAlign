@@ -20,7 +20,7 @@ Fallbacks, in order: if the fine-tuned model is missing or finds no skills, GPT-
 pipeline, `RAG_PIPELINE=direct` forces it); if the AI fails altogether, the web app switches to the rule-based analysis.
 
 Build the structured records and their index once, after `cli.py index`: `python ai-workflow/cli.py extract` (about 3 minutes
-for 322 postings). The model folder must be at `models/roberta-run4` or `RAG_NER_MODEL`.
+for 322 postings). The model folder must be at `models/roberta-demo` or `RAG_NER_MODEL`.
 
 Measured (32 held-out test postings x 2 resumes): `evaluate_judge.py` scores the judge, `evaluate_pipeline.py` scores the
 whole pipeline.

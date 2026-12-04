@@ -1,35 +1,3 @@
-"""
-Convert the Label Studio JSON export into BIO-tagged token-classification data for DistilBERT.
-
-Input   data/annotations/export_labelled.json    (Label Studio "JSON" export)
-Output  data/ner/train.jsonl, val.jsonl, test.jsonl
-        data/ner/labels.json                     label list and label<->id maps
-        data/ner/markers.json                    the marker words the model must know
-        data/ner/stats.txt                       the same report this script prints
-
-One JSON object per posting:
-    {"posting_id": ..., "company": ..., "split": "train",
-     "tokens":   ["Currently", "enrolled", ...],
-     "ner_tags": ["B-EXPERIENCE_LEVEL", "I-EXPERIENCE_LEVEL", ..., "O"]}
-
-How it works
-  * The posting text is cut into word tokens with a simple rule (a run of letters/digits/_,
-    or one punctuation character), keeping each token's character offsets. Unless
-    --no-sections is given, a marker word ([REQ], [PREF], [DUTY] or [ABOUT]) is put at the
-    start of every line to say which kind of section that line is in (see ner_text.py).
-    Marker words are always tagged O. The list is written to markers.json.
-  * Every labeled span (character start/end from Label Studio) tags the tokens it covers:
-    the first token gets B-<LABEL>, the rest I-<LABEL>, everything else O.
-  * The train/val/test split comes from the "split" field already stored in each task
-    (whole companies stay on one side). Nothing is re-split here.
-  * Postings with no annotation (skipped in Label Studio) are left out.
-  * Long postings are NOT cut here. The notebook lets the DistilBERT tokenizer window them
-    (512 sub-word tokens with overlap), so no label is lost at a boundary.
-
-Usage (from the project root):
-    python annotation/convert_to_bio.py
-    python annotation/convert_to_bio.py --input data/annotations/export_labelled.json --out data/ner
-"""
 import argparse
 import json
 import sys
@@ -37,9 +5,8 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# The word-cutting and section-marker code is shared with the prediction code (ai-workflow/).
 sys.path.insert(0, str(ROOT / "ai-workflow" / "internalign_rag"))
-import ner_text  # noqa: E402
+import ner_text
 
 LABELS = [
     "REQUIRED_SKILL",
@@ -52,8 +19,8 @@ LABELS = [
     "LOCATION",
 ]
 
+# Return a list of (token, start, end); markers have start = end = None
 def tokenize(text, markers):
-    """Return a list of (token, start, end); markers have start = end = None."""
     words, offsets = ner_text.prepare(text, markers=markers)
     tokens = []
     for word, offset in zip(words, offsets):
@@ -64,8 +31,8 @@ def tokenize(text, markers):
     return tokens
 
 
+# The most recently updated annotation that was not cancelled (a skip)
 def pick_annotation(task):
-    """The most recently updated annotation that was not cancelled (a skip)."""
     best = None
     for annotation in task.get("annotations", []):
         if annotation.get("was_cancelled"):
@@ -75,8 +42,8 @@ def pick_annotation(task):
     return best
 
 
+# Return the labeled spans as (start, end, label), checked against the text
 def spans_of(annotation, text, report):
-    """Return the labeled spans as (start, end, label), checked against the text."""
     spans = []
     for result in annotation.get("result", []):
         if result.get("type") != "labels":
@@ -86,10 +53,8 @@ def spans_of(annotation, text, report):
         if len(label_list) != 1 or label_list[0] not in LABELS:
             report["bad_label"] += 1
             continue
-        # Label Studio's offsets are Python-style character positions (emoji count as one).
         start = value["start"]
         end = value["end"]
-        # The stored text sometimes ends with a literal "\\n" the span itself does not cover.
         stored = value.get("text", "").replace("\\n", "").strip()
         if text[start:end].strip() != stored:
             report["text_mismatch"] += 1
@@ -99,19 +64,19 @@ def spans_of(annotation, text, report):
     return spans
 
 
+# Assign a BIO tag to every token
 def tag_tokens(tokens, spans, report):
-    """Assign a BIO tag to every token."""
     tags = ["O"] * len(tokens)
-    covered = [None] * len(tokens)  # which span index tagged this token
+    covered = [None] * len(tokens)
     for span_index, (start, end, label) in enumerate(spans):
         first = True
         for token_index, (_, token_start, token_end) in enumerate(tokens):
-            if token_start is None:  # a section marker word
+            if token_start is None:
                 continue
             if token_end <= start or token_start >= end:
                 continue
             if token_start < start or token_end > end:
-                report["token_straddles_span_edge"] += 1  # span begins/ends inside a word
+                report["token_straddles_span_edge"] += 1
             if covered[token_index] is not None:
                 report["overlapping_spans"] += 1
                 continue
@@ -123,9 +88,10 @@ def tag_tokens(tokens, spans, report):
     return tags
 
 
+# Converts the Label Studio export into BIO training files
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--input", default=str(ROOT / "data" / "annotations" / "export_labelled.json"))
+    parser = argparse.ArgumentParser(description="Convert the Label Studio JSON export into BIO-tagged token-classification data for DistilBERT.")
+    parser.add_argument("--input", default=str(ROOT / "data" / "annotations" / "final_export_labelled.json"))
     parser.add_argument("--out", default=str(ROOT / "data" / "ner"))
     parser.add_argument("--no-sections", action="store_true",
                         help="do not add the [REQ]/[PREF]/[DUTY]/[ABOUT] marker words (the first model used this)")

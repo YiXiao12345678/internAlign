@@ -1,15 +1,14 @@
-"""Chat-model factory. Heavy provider packages are imported only when that provider is used."""
 from . import config
 
 _llm = None
-# Model name reported back by the provider on the latest call (e.g. gpt-4o-mini-2024-07-18).
 last_model_used = None
 
 
 class LLMNotConfigured(Exception):
-    """Raised when the chosen provider is missing a key or a package."""
+    pass
 
 
+# Builds a local Hugging Face chat model
 def _build_huggingface():
     import os
 
@@ -31,6 +30,7 @@ def _build_huggingface():
     return ChatHuggingFace(llm=endpoint)
 
 
+# Builds a local Ollama chat model
 def _build_ollama():
     try:
         from langchain_ollama import ChatOllama
@@ -44,6 +44,7 @@ def _build_ollama():
     )
 
 
+# Builds the default OpenAI chat model
 def _build_openai():
     import os
 
@@ -66,11 +67,8 @@ def _build_openai():
 _openai_models: dict = {}
 
 
+# A specific OpenAI chat model by name (used for the GPT-5 judge and RAG models)
 def openai_model(name: str, effort: str | None = None):
-    """A specific OpenAI chat model by name (used for the GPT-5 judge and RAG models). Created once per name.
-
-    GPT-5 models take no temperature; `effort` (default RAG_REASONING_EFFORT) sets their reasoning effort.
-    """
     import os
 
     if not os.getenv("OPENAI_API_KEY"):
@@ -94,6 +92,7 @@ def openai_model(name: str, effort: str | None = None):
     return _openai_models[key]
 
 
+# Returns the name of the configured model
 def model_name() -> str:
     if config.LLM_PROVIDER == "huggingface":
         return config.HF_MODEL
@@ -104,8 +103,8 @@ def model_name() -> str:
     return "unknown"
 
 
+# Return the configured chat model (created once)
 def get_llm():
-    """Return the configured chat model (created once)."""
     global _llm
     if _llm is None:
         if config.LLM_PROVIDER == "huggingface":
@@ -121,8 +120,8 @@ def get_llm():
     return _llm
 
 
+# Send one prompt and return the reply as plain text
 def ask(prompt: str, llm=None) -> str:
-    """Send one prompt and return the reply as plain text."""
     global last_model_used
     model = llm if llm is not None else get_llm()
     reply = model.invoke(prompt)

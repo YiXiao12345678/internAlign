@@ -1,13 +1,3 @@
-"""
-Score the app's structured pipeline (RoBERTa -> GPT-5 nano judge -> GPT-5 mini gap analysis) the same way
-compare_pipelines.py scored the earlier pipelines: 32 held-out test postings x 2 resumes.
-
-    python ai-workflow/evaluate_pipeline.py
-
-Needs OPENAI_API_KEY and the structured records from `python ai-workflow/cli.py extract`.
-Answers are cached in data/eval/e2e/full_*.jsonl, so a second run costs nothing. Writes
-data/eval/e2e_full_pipeline.md and .json, with the earlier pipelines' rows for comparison.
-"""
 import json
 import sys
 import threading
@@ -20,13 +10,14 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT))
 
-import compare_pipelines as cp  # noqa: E402
-import evaluate as base  # noqa: E402
-from internalign_rag import analysis, config, evaluation as ev, structured, structured_analysis  # noqa: E402
+import compare_pipelines as cp
+import evaluate as base
+from internalign_rag import analysis, config, evaluation as ev, structured, structured_analysis
 
 PRICES = cp.PRICES
 
 
+# Runs the app's pipeline on the test postings and writes the report
 def main():
     resumes = base.load_resumes(base.DEFAULT_RESUMES)
     gold = cp.load_gold("test")
@@ -45,6 +36,7 @@ def main():
     print(f"full pipeline {tag}: {len(cached)} cached, {len(todo)} to run")
     lock = threading.Lock()
 
+    # Analyzes one resume and posting and caches the result
     def work(item):
         resume_key, posting_id = item
         judge_chat = cp.Chat(config.JUDGE_MODEL, effort=config.JUDGE_EFFORT)
@@ -54,7 +46,7 @@ def main():
         try:
             result = structured_analysis.analyze_structured(
                 resumes[resume_key]["text"], posting_id, judge=judge_chat, rag=rag_chat)
-        except Exception as problem:  # noqa: BLE001
+        except Exception as problem:
             error = str(problem)[:200]
         row = {"resume": resume_key, "posting_id": posting_id, "pipeline": "full", "model": tag,
                "latency_s": judge_chat.seconds + rag_chat.seconds,
@@ -103,6 +95,7 @@ def main():
         if key in earlier:
             table.append((label, earlier[key]))
 
+    # Formats a proportion with its interval
     def fmt(k, n):
         return cp.fmt_rate(k, n)
 

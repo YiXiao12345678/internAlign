@@ -1,9 +1,3 @@
-"""
-Resume text extraction and light structure detection.
-
-Supports PDF, DOCX and plain text (the proposal calls for PDF/DOCX), from
-either a file path (CLI) or raw bytes (API upload).
-"""
 from __future__ import annotations
 
 import io
@@ -17,14 +11,11 @@ SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt"}
 
 
 class ResumeParseError(ValueError):
-    """Raised when a resume cannot be read; the message is safe to show users."""
+    pass
 
 
-# --------------------------------------------------------------------------
-# Text extraction
-# --------------------------------------------------------------------------
+# Normalise whitespace and bullet characters without changing content
 def clean_text(text: str) -> str:
-    """Normalise whitespace and bullet characters without changing content."""
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ")
     text = re.sub(r"[\u2022\u25cf\u25aa\u25e6\u2023\u2043]", "•", text)
     text = re.sub(r"[ \t]+", " ", text)
@@ -32,14 +23,8 @@ def clean_text(text: str) -> str:
     return text.strip()
 
 
+# Text of one PDF page, one visual line per line
 def _page_text(page) -> str:
-    """Text of one PDF page, one visual line per line.
-
-    pypdf's default mode returns justified or kerned lines as one word per line, which
-    broke section detection and made evidence quotes useless. Layout mode keeps each
-    line and heading intact; fall back to the default mode if layout mode is missing
-    (older pypdf) or returns nothing.
-    """
     try:
         text = page.extract_text(extraction_mode="layout") or ""
     except Exception:
@@ -47,6 +32,7 @@ def _page_text(page) -> str:
     return text if text.strip() else (page.extract_text() or "")
 
 
+# Extracts text from a PDF
 def _pdf_text(stream: io.BytesIO) -> str:
     try:
         reader = PdfReader(stream)
@@ -57,12 +43,13 @@ def _pdf_text(stream: io.BytesIO) -> str:
         return "\n\n".join(_page_text(page) for page in reader.pages)
     except ResumeParseError:
         raise
-    except Exception as error:  # pypdf raises many different exception types
+    except Exception as error:
         raise ResumeParseError(
             "This PDF could not be read. Try exporting it again from your editor."
         ) from error
 
 
+# Extracts text from a DOCX file
 def _docx_text(stream: io.BytesIO) -> str:
     try:
         document = Document(stream)
@@ -72,7 +59,6 @@ def _docx_text(stream: io.BytesIO) -> str:
         ) from error
 
     lines = [p.text for p in document.paragraphs]
-    # Many resume templates put skills/dates in tables.
     for table in document.tables:
         for row in table.rows:
             cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
@@ -81,8 +67,8 @@ def _docx_text(stream: io.BytesIO) -> str:
     return "\n".join(lines)
 
 
+# Extract text from an uploaded resume
 def extract_text_from_bytes(data: bytes, filename: str) -> str:
-    """Extract text from an uploaded resume. Raises ResumeParseError on problems."""
     suffix = Path(filename or "").suffix.lower()
 
     if suffix not in SUPPORTED_EXTENSIONS:
@@ -107,17 +93,14 @@ def extract_text_from_bytes(data: bytes, filename: str) -> str:
     return text
 
 
+# Extract text from a resume on disk (used by the command-line tools)
 def extract_resume_text(file_path: str) -> str:
-    """Extract text from a resume on disk (used by the command-line tools)."""
     path = Path(file_path)
     if not path.exists():
         raise FileNotFoundError(f"File not found: {file_path}")
     return extract_text_from_bytes(path.read_bytes(), path.name)
 
 
-# --------------------------------------------------------------------------
-# Section detection
-# --------------------------------------------------------------------------
 _SECTION_PATTERNS = {
     "skills": r"(technical\s+)?skills|technologies|tech stack|languages\s*&?\s*tools|core competencies",
     "experience": r"(professional\s+|work\s+|relevant\s+)?experience|employment|work history|internships?",
@@ -132,8 +115,8 @@ _SECTION_RES = {
 }
 
 
+# Return the section name if `line` looks like a resume section heading
 def detect_section(line: str) -> str | None:
-    """Return the section name if `line` looks like a resume section heading."""
     stripped = line.strip()
     if not stripped or len(stripped) > 40:
         return None
@@ -143,11 +126,8 @@ def detect_section(line: str) -> str | None:
     return None
 
 
+# Group non-empty resume lines by section
 def split_sections(text: str) -> dict[str, list[str]]:
-    """
-    Group non-empty resume lines by section. Lines before the first heading go
-    in "header". Unrecognised headings stay inside the previous section.
-    """
     sections: dict[str, list[str]] = {"header": []}
     current = "header"
     for raw_line in text.splitlines():

@@ -4,7 +4,6 @@ import { describe, it } from "node:test";
 import { formatDate, greeting, initials, logoColor, prettyCompany, scoreBand, STATUS } from "./utils.js";
 
 describe("greeting", () => {
-  // Dates are built from local-time parts, so these pass in any time zone.
   it("changes with the time of day", () => {
     assert.equal(greeting(new Date(2026, 0, 1, 9)), "Good morning");
     assert.equal(greeting(new Date(2026, 0, 1, 14)), "Good afternoon");
@@ -14,7 +13,7 @@ describe("greeting", () => {
   it("uses the boundaries the dashboard expects", () => {
     assert.equal(greeting(new Date(2026, 0, 1, 12)), "Good afternoon");
     assert.equal(greeting(new Date(2026, 0, 1, 18)), "Good evening");
-    assert.equal(greeting(new Date(2026, 0, 1, 3)), "Good evening"); // small hours
+    assert.equal(greeting(new Date(2026, 0, 1, 3)), "Good evening");
   });
 });
 

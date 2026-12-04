@@ -1,22 +1,3 @@
-"""
-Score a trained DistilBERT extractor on the BIO files and prepare the follow-up lists.
-
-    python finetune/evaluate_ner.py --model models/distilbert-ner --data data/ner --split test
-    python finetune/evaluate_ner.py --model models/distilbert-ner --data data/ner --split val --review
-    python finetune/evaluate_ner.py --model models/distilbert-ner --data data/ner --split test --snap
-
-It prints
-  * strict scores (exact span and label) and relaxed scores (same label, >= 50% overlap),
-    overall and per label, with 95% bootstrap intervals computed over POSTINGS
-  * a confidence-threshold sweep (drop spans whose score is below t): precision / recall / F1
-  * the label mix-ups between overlapping spans (gold label -> predicted label)
-and, with --review, writes data/eval/label_review_candidates.csv: spans where the model is
-confident but disagrees with the gold label. Most are model errors; some are label mistakes
-worth fixing in Label Studio. Use the model that matches the data: a model trained with
-section markers needs data/ner made without --no-sections, and the other way round.
-
-Needs: torch, transformers.  No third-party scoring package.
-"""
 import argparse
 import csv
 import json
@@ -27,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ai-workflow"))
-from internalign_rag.ner import NerModel, snap_responsibility_lines  # noqa: E402
+from internalign_rag.ner import NerModel, snap_responsibility_lines
 
 LABELS = [
     "REQUIRED_SKILL", "PREFERRED_SKILL", "TECH_STACK", "EXPERIENCE_LEVEL",
@@ -36,6 +17,7 @@ LABELS = [
 THRESHOLDS = [0.0, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9]
 
 
+# Reads a JSONL file
 def read_jsonl(path):
     rows = []
     with open(path, "r", encoding="utf-8") as file:
@@ -46,8 +28,8 @@ def read_jsonl(path):
     return rows
 
 
+# [(label, first_word, last_word, score)] from a BIO tag list
 def spans_from_tags(tags, scores=None):
-    """[(label, first_word, last_word, score)] from a BIO tag list."""
     spans = []
     current = None
     for index, tag in enumerate(tags):
@@ -76,6 +58,7 @@ def spans_from_tags(tags, scores=None):
     return result
 
 
+# Checks whether two spans overlap enough for a relaxed match
 def overlap_ok(gold, pred):
     low = max(gold[1], pred[1])
     high = min(gold[2], pred[2])
@@ -87,8 +70,8 @@ def overlap_ok(gold, pred):
     return size / gold_size >= 0.5 or size / pred_size >= 0.5
 
 
+# Per-label counts for one posting: strict and relaxed tp/fp/fn
 def count_posting(gold_spans, pred_spans, threshold):
-    """Per-label counts for one posting: strict and relaxed tp/fp/fn."""
     kept = []
     for span in pred_spans:
         if span[3] >= threshold:
@@ -128,12 +111,14 @@ def count_posting(gold_spans, pred_spans, threshold):
     return counts
 
 
+# Adds one posting's counts into the total
 def add_counts(total, part, labels):
     for label in labels:
         for key in part[label]:
             total[label][key] += part[label][key]
 
 
+# Creates empty counters for every label
 def empty_total():
     total = {}
     for label in LABELS:
@@ -141,6 +126,7 @@ def empty_total():
     return total
 
 
+# Computes precision, recall and F1
 def prf(tp, fp, fn):
     precision = tp / (tp + fp) if tp + fp else 0.0
     recall = tp / (tp + fn) if tp + fn else 0.0
@@ -148,8 +134,8 @@ def prf(tp, fp, fn):
     return precision, recall, f1
 
 
+# micro F1 over the given labels
 def summarize(total, kind, labels):
-    """micro F1 over the given labels."""
     tp = fp = fn = 0
     for label in labels:
         tp += total[label][kind + "_tp"]
@@ -158,8 +144,8 @@ def summarize(total, kind, labels):
     return prf(tp, fp, fn)
 
 
+# 95% interval of micro F1, resampling postings
 def bootstrap(per_posting, kind, labels, rounds=1000, seed=152):
-    """95% interval of micro F1, resampling postings."""
     rng = random.Random(seed)
     values = []
     size = len(per_posting)
@@ -172,8 +158,9 @@ def bootstrap(per_posting, kind, labels, rounds=1000, seed=152):
     return values[int(0.025 * rounds)], values[int(0.975 * rounds) - 1]
 
 
+# Scores the fine-tuned model and prints the report
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="Score a trained DistilBERT extractor on the BIO files and prepare the follow-up lists.")
     parser.add_argument("--model", required=True, help="folder with the trained model (unzipped)")
     parser.add_argument("--data", default=str(ROOT / "data" / "ner"))
     parser.add_argument("--split", default="test", choices=["train", "val", "test"])
@@ -195,7 +182,6 @@ def main():
             tags, scores = snap_responsibility_lines(row["tokens"], tags, scores)
         predictions.append((tags, scores))
 
-    # Counts per posting at every threshold.
     results = {}
     for threshold in THRESHOLDS:
         per_posting = []
@@ -274,7 +260,7 @@ def main():
                     kind = "label conflict"
                     gold_label = overlapping[0]
                 else:
-                    continue  # same label, only the edges differ
+                    continue
                 text = " ".join(words[p[1]:p[2] + 1])
                 before = " ".join(words[max(0, p[1] - 8):p[1]])
                 after = " ".join(words[p[2] + 1:p[2] + 9])

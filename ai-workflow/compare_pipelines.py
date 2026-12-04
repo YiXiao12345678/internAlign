@@ -1,32 +1,3 @@
-"""
-End-to-end comparison on the RAG gap analysis: who should read the POSTING?
-
-    python ai-workflow/compare_pipelines.py --ner-model <unzipped run 4 folder> --models gpt-4o-mini gpt-5-mini
-
-Two pipelines, run on the same postings (the 32 NER test postings) and the same two resumes:
-
-  GPT   (the current product)  retrieve posting chunks -> one GPT call lists the requirements AND
-                                judges each one against the resume
-  NER   (fine-tuned RoBERTa)    NER reads the whole posting and lists the requirements (REQUIRED_SKILL
-                                and PREFERRED_SKILL spans) -> a GPT call only judges the given list
-                                against the resume
-
-Both go through the same guard (a quote must really be in the resume) and the same score formula.
-Each pipeline runs with each GPT model given, so "which reader" and "which judge" are separate
-questions. Answers are cached in data/eval/e2e/, so an interrupted run resumes and a re-run is free.
-
-Measured (details in the printed table and data/eval/e2e_ner_vs_gpt.md)
-  * Requirement list vs. the human-labelled NER gold spans of the same postings: recall of the gold
-    skills, precision of the listed requirements, and whether required / preferred is right
-  * Faithfulness of the evidence (quotes that exist in the resume) and the keyword-oracle check
-    (does it say "Supported" for a skill the resume never mentions?)
-  * Agreement of the two pipelines' statuses on the requirements they both list (Cohen's kappa)
-  * Does the score tell a fitting resume from a non-fitting one (SE resume vs AI/ML resume)?
-  * Latency, tokens and cost per analysis
-
-The status judgements themselves are not checked against a person here: the human labels
-(data/eval/labeling_sheet.csv) cover other postings. See the limits in the printed report.
-"""
 from __future__ import annotations
 
 import argparse
@@ -42,12 +13,12 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT))
 
-import evaluate as base  # noqa: E402  (resume loading, oracle helpers)
-from internalign_rag import analysis, evaluation as ev, knowledge_base  # noqa: E402
+import evaluate as base
+from internalign_rag import analysis, evaluation as ev, knowledge_base
 
-PRICES = {"gpt-4o-mini": (0.15, 0.60), "gpt-5-mini": (0.25, 2.00), "gpt-4.1-nano": (0.10, 0.40), "gpt-5-nano": (0.05, 0.40)}  # USD per 1M tokens (input, output)
+PRICES = {"gpt-4o-mini": (0.15, 0.60), "gpt-5-mini": (0.25, 2.00), "gpt-4.1-nano": (0.10, 0.40), "gpt-5-nano": (0.05, 0.40)}
 NER_MIN_SCORE = 0.5
-ACTIVE = ["gpt", "ner"]  # pipelines to run; set from --pipelines
+ACTIVE = ["gpt", "ner"]
 CACHE_DIR = ROOT / "data" / "eval" / "e2e"
 
 JUDGE_PROMPT = """You compare a student's resume with a list of requirements taken from one internship posting.
@@ -75,26 +46,24 @@ RESUME:
 """
 
 
-# ---------------------------------------------------------------- OpenAI chat with token counting
-
 class Reply:
+    # Stores the reply text in the shape the pipeline expects
     def __init__(self, content):
         self.content = content
         self.response_metadata = {}
 
 
 class Chat:
-    """Just enough of a chat model for analysis code: invoke(prompt) -> reply.content."""
-
+    # Remembers the model name and reasoning effort and zeroes the token counts
     def __init__(self, model, effort=None):
         self.model = model
-        self.effort = effort  # reasoning effort for gpt-5 models (None = the API default, medium)
+        self.effort = effort
         self.tokens_in = 0
         self.tokens_out = 0
         self.seconds = 0.0
 
+    # A model running locally in Ollama (free)
     def invoke_ollama(self, prompt):
-        """A model running locally in Ollama (free). The name is written ollama:<tag>."""
         import urllib.request
 
         body = json.dumps({
@@ -113,12 +82,13 @@ class Chat:
                 self.tokens_in += data.get("prompt_eval_count", 0)
                 self.tokens_out += data.get("eval_count", 0)
                 return Reply(data.get("message", {}).get("content", ""))
-            except Exception as error:  # noqa: BLE001
+            except Exception as error:
                 print("  Ollama error:", str(error)[:100])
                 time.sleep(5)
         self.seconds += time.time() - started
         return Reply("")
 
+    # Sends one prompt to the chosen model and returns its reply
     def invoke(self, prompt):
         if self.model.startswith("ollama:"):
             return self.invoke_ollama(prompt)
@@ -132,7 +102,7 @@ class Chat:
                 options["reasoning_effort"] = self.effort
         else:
             options["temperature"] = 0.01
-            options["max_tokens"] = 1800  # the product's setting (RAG_MAX_NEW_TOKENS)
+            options["max_tokens"] = 1800
         started = time.time()
         for attempt in range(4):
             try:
@@ -141,15 +111,14 @@ class Chat:
                 self.tokens_in += reply.usage.prompt_tokens
                 self.tokens_out += reply.usage.completion_tokens
                 return Reply(reply.choices[0].message.content or "")
-            except Exception as error:  # noqa: BLE001 - retry on any API error
+            except Exception as error:
                 print("  API error:", str(error)[:100])
                 time.sleep(5 * (attempt + 1))
         self.seconds += time.time() - started
         return Reply("")
 
 
-# ---------------------------------------------------------------- the two pipelines
-
+# Asks the model to judge a given list of requirements against the resume
 def judge_requirements(chat, requirements, resume_text):
     lines = []
     for number, item in enumerate(requirements, start=1):
@@ -158,12 +127,12 @@ def judge_requirements(chat, requirements, resume_text):
     return chat.invoke(prompt).content
 
 
+# Parse, ground, guard and score a reply: the same steps analysis.analyze does
 def finish(reply_text, posting_text, resume_text, importance_by_name=None):
-    """Parse, ground, guard and score a reply: the same steps analysis.analyze does."""
     data = analysis.parse_json_reply(reply_text)
     grounded, ungrounded = analysis.keep_grounded_requirements(data["requirements"], posting_text)
     results, removed = analysis.verify_requirements(grounded, resume_text)
-    if importance_by_name is not None:  # the NER decides required / preferred, not the judge
+    if importance_by_name is not None:
         for result in results:
             wanted = importance_by_name.get(result["requirement"].lower())
             if wanted:
@@ -177,6 +146,7 @@ def finish(reply_text, posting_text, resume_text, importance_by_name=None):
             "unverified_quotes_removed": removed, "ungrounded_requirements_removed": ungrounded}
 
 
+# Runs the pipeline in which GPT reads the posting and judges the resume
 def run_gpt_pipeline(model, resume_text, posting_id, context):
     chat = Chat(model)
     prompt = analysis.build_prompt(context, resume_text)
@@ -185,6 +155,7 @@ def run_gpt_pipeline(model, resume_text, posting_id, context):
     return result, chat
 
 
+# Runs the pipeline in which RoBERTa lists the requirements and GPT judges them
 def run_ner_pipeline(model, resume_text, posting_id, listed):
     chat = Chat(model)
     if not listed:
@@ -198,8 +169,8 @@ def run_ner_pipeline(model, resume_text, posting_id, listed):
     return result, chat
 
 
+# Requirement list from the NER: required first, then preferred, reading order, no duplicates
 def ner_requirements(ner_model, text, limit=analysis.MAX_REQUIREMENTS):
-    """Requirement list from the NER: required first, then preferred, reading order, no duplicates."""
     entities = ner_model.extract(text, min_score=NER_MIN_SCORE)
     required = []
     preferred = []
@@ -218,12 +189,11 @@ def ner_requirements(ner_model, text, limit=analysis.MAX_REQUIREMENTS):
     return (required + preferred)[:limit]
 
 
-# ---------------------------------------------------------------- matching against the gold spans
-
 STOP = {"and", "the", "for", "with", "from", "that", "this", "into", "such", "related", "a", "an", "of", "to",
         "in", "or", "e", "g", "eg", "using", "experience", "knowledge", "understanding", "familiarity", "skills"}
 
 
+# Returns the meaningful words of a phrase
 def content_words(text):
     words = []
     for word in analysis._normalize(text).split():
@@ -232,8 +202,8 @@ def content_words(text):
     return set(words)
 
 
+# Relaxed match of two requirement phrases: most words of the shorter one are in the other
 def same_thing(a, b):
-    """Relaxed match of two requirement phrases: most words of the shorter one are in the other."""
     set_a = content_words(a)
     set_b = content_words(b)
     if not set_a or not set_b:
@@ -242,8 +212,8 @@ def same_thing(a, b):
     return shared / min(len(set_a), len(set_b)) >= 0.75
 
 
+# posting_id -> {"skills": [(text, importance)], "any": [text of every requirement-type span]}
 def load_gold(split="test"):
-    """posting_id -> {"skills": [(text, importance)], "any": [text of every requirement-type span]}."""
     rows = []
     with open(ROOT / "data" / "ner" / (split + ".jsonl"), "r", encoding="utf-8") as handle:
         for line in handle:
@@ -286,8 +256,8 @@ def load_gold(split="test"):
     return gold
 
 
+# Counts for one requirement list against one posting's gold spans
 def extraction_counts(listed, gold_entry):
-    """Counts for one requirement list against one posting's gold spans."""
     gold_hit = 0
     for text, _importance in gold_entry["skills"]:
         for item in listed:
@@ -312,13 +282,13 @@ def extraction_counts(listed, gold_entry):
             "listed_hit": listed_hit, "importance_total": importance_total, "importance_right": importance_right}
 
 
-# ---------------------------------------------------------------- running
-
+# Returns the cache file for one pipeline and model
 def cache_path(pipeline, model):
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     return CACHE_DIR / (pipeline + "_" + model.replace(":", "_").replace("/", "_") + ".jsonl")
 
 
+# Loads cached analyses keyed by resume and posting
 def read_cache(path):
     rows = {}
     if path.exists():
@@ -330,8 +300,9 @@ def read_cache(path):
     return rows
 
 
+# Runs every pipeline and model over all resumes and postings, using the cache
 def run_all(models, resumes, posting_ids, contexts, listed_by_posting, workers):
-    results = {}   # (pipeline, model) -> list of rows
+    results = {}
     lock = threading.Lock()
     for model in models:
         for pipeline in pipelines_for(model):
@@ -344,6 +315,7 @@ def run_all(models, resumes, posting_ids, contexts, listed_by_posting, workers):
                         todo.append((resume_key, posting_id))
             print(f"{pipeline} + {model}: {len(cached)} cached, {len(todo)} to run")
 
+            # Runs one analysis and appends it to the cache
             def work(item, pipeline=pipeline, model=model, path=path, cached=cached):
                 resume_key, posting_id = item
                 resume_text = resumes[resume_key]["text"]
@@ -368,7 +340,7 @@ def run_all(models, resumes, posting_ids, contexts, listed_by_posting, workers):
                           f"in={chat.tokens_in} out={chat.tokens_out} {chat.seconds:.0f}s"
                           + (" ERROR" if error else ""))
 
-            pool_size = 1 if model.startswith("ollama:") else workers  # one local model, one request at a time
+            pool_size = 1 if model.startswith("ollama:") else workers
             with ThreadPoolExecutor(max_workers=pool_size) as pool:
                 futures = []
                 for item in todo:
@@ -383,8 +355,7 @@ def run_all(models, resumes, posting_ids, contexts, listed_by_posting, workers):
     return results
 
 
-# ---------------------------------------------------------------- metrics
-
+# Computes extraction, faithfulness, latency and cost figures for one configuration
 def summarize_config(rows, resumes, postings_by_id, gold, listed_by_posting, model, pipeline):
     counts = {"gold": 0, "gold_hit": 0, "listed": 0, "listed_hit": 0, "importance_total": 0, "importance_right": 0}
     n_ok = 0
@@ -447,8 +418,8 @@ def summarize_config(rows, resumes, postings_by_id, gold, listed_by_posting, mod
     }
 
 
+# Statuses of the two pipelines on requirements both list (same resume, same posting)
 def pipeline_agreement(rows_a, rows_b):
-    """Statuses of the two pipelines on requirements both list (same resume, same posting)."""
     status_a = []
     status_b = []
     by_key = {}
@@ -471,8 +442,8 @@ def pipeline_agreement(rows_a, rows_b):
     return result
 
 
+# Mean score of the SE resume minus the AI/ML resume on each role family (paired by posting)
 def discrimination_for(config, postings_by_id):
-    """Mean score of the SE resume minus the AI/ML resume on each role family (paired by posting)."""
     scores = {}
     for row in config["rag_rows"]:
         scores[(row["resume"], row["posting_id"])] = row["result"]["score"]
@@ -496,13 +467,14 @@ def discrimination_for(config, postings_by_id):
     return out
 
 
+# A local model is only tried as the judge of the NER list (the main question)
 def pipelines_for(model):
-    """A local model is only tried as the judge of the NER list (the main question)."""
     if model.startswith("ollama:"):
         return ["ner"]
     return list(ACTIVE)
 
 
+# Returns the display names of the pipelines being compared
 def named_pipelines():
     names = {"gpt": "GPT (retrieval + LLM)", "ner": "Fine-tuned NER"}
     result = []
@@ -511,6 +483,7 @@ def named_pipelines():
     return result
 
 
+# Formats a proportion with its 95% interval
 def fmt_rate(successes, total):
     if not total:
         return "n/a"
@@ -518,8 +491,9 @@ def fmt_rate(successes, total):
     return f"{successes / total:.0%} ({successes}/{total}) [{low:.0%}, {high:.0%}]"
 
 
+# Runs the pipeline comparison and writes the report
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="End-to-end comparison on the RAG gap analysis: who should read the POSTING?")
     parser.add_argument("--ner-model", required=True, help="unzipped fine-tuned model folder")
     parser.add_argument("--models", nargs="+", default=["gpt-4o-mini", "gpt-5-mini"])
     parser.add_argument("--workers", type=int, default=6)

@@ -1,14 +1,3 @@
-"""
-Collect raw software-internship postings from the public Greenhouse, Lever and
-Ashby job-board APIs for the companies listed in data/companies.csv.
-
-Pipeline: fetch -> keep software internships -> drop thin postings -> drop
-exact and near duplicates -> balance across companies -> write JSONL + report.
-
-Usage:
-    python fetch_postings.py
-    python fetch_postings.py --target 350 --max-per-company 8
-"""
 import argparse
 import csv
 import hashlib
@@ -30,7 +19,6 @@ DATA_DIR = ROOT / "data"
 USER_AGENT = "Mozilla/5.0 (CS152 InternAlign class project)"
 SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
 
-# Title filters
 INTERN = re.compile(r"\b(intern|interns|internship|co-?op)\b", re.I)
 SOFTWARE = re.compile(
     r"software|\bswe\b|developer|programm|machine learning|\bml\b|\bai\b|"
@@ -47,7 +35,6 @@ EXCLUDE = re.compile(
     re.I,
 )
 
-# Content sufficiency: does the text describe a SWE role?
 TECH_TERMS = re.compile(
     r"python|java\b|javascript|typescript|c\+\+|\bc#|golang|\bgo\b|rust|kotlin|swift|"
     r"\bsql\b|react|node\.?js|django|flask|spring|aws|azure|gcp|docker|kubernetes|"
@@ -62,15 +49,16 @@ REQUIREMENTS_HEADER = re.compile(
 )
 MIN_WORDS = 150
 
-# HTML -> text
 class _TextExtractor(HTMLParser):
     BLOCK = {"p", "div", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr"}
 
+    # Prepares the HTML-to-text parser
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts = []
         self.skip = 0
 
+    # Starts a new line or list item and skips scripts
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style"):
             self.skip += 1
@@ -79,17 +67,20 @@ class _TextExtractor(HTMLParser):
         elif tag in self.BLOCK:
             self.parts.append("\n")
 
+    # Ends a block and stops skipping scripts
     def handle_endtag(self, tag):
         if tag in ("script", "style"):
             self.skip -= 1
         elif tag in self.BLOCK:
             self.parts.append("\n")
 
+    # Collects visible text
     def handle_data(self, data):
         if not self.skip:
             self.parts.append(data)
 
 
+# Converts job description HTML into plain text
 def html_to_text(raw_html: str) -> str:
     parser = _TextExtractor()
     parser.feed(raw_html or "")
@@ -99,7 +90,7 @@ def html_to_text(raw_html: str) -> str:
     return text.strip()
 
 
-# Fetching
+# Downloads JSON with retries
 def get_json(url: str, retries: int = 2):
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     for attempt in range(retries + 1):
@@ -115,8 +106,8 @@ def get_json(url: str, retries: int = 2):
                 raise
             time.sleep(2 * (attempt + 1))
 
+# Return normalized postings: title, location, url, posting_id, raw_html
 def fetch_jobs(ats: str, slug: str) -> list[dict]:
-    """Return normalized postings: title, location, url, posting_id, raw_html."""
     if ats == "greenhouse":
         data = get_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true")
         jobs = []
@@ -127,7 +118,6 @@ def fetch_jobs(ats: str, slug: str) -> list[dict]:
                     "title": j["title"],
                     "location": (j.get("location") or {}).get("name", ""),
                     "url": j["absolute_url"],
-                    # Greenhouse returns the description as HTML-escaped HTML.
                     "raw_html": html.unescape(j.get("content", "")),
                 }
             )
@@ -166,9 +156,8 @@ def fetch_jobs(ats: str, slug: str) -> list[dict]:
     raise ValueError(f"Unknown ATS: {ats}")
 
 
-# Quality, dedupe, balance
+# Return why a posting is too thin to label, or None if it is fine
 def sufficiency_problem(text: str) -> str | None:
-    """Return why a posting is too thin to label, or None if it is fine."""
     if len(text.split()) < MIN_WORDS:
         return "too_short"
     if not TECH_TERMS.search(text) and not REQUIREMENTS_HEADER.search(text):
@@ -176,6 +165,7 @@ def sufficiency_problem(text: str) -> str | None:
     return None
 
 
+# Returns the overlapping word groups of a text
 def shingles(text: str, n: int = 5) -> set:
     words = re.findall(r"[a-z0-9+#.]+", text.lower())
     result = set()
@@ -184,13 +174,13 @@ def shingles(text: str, n: int = 5) -> set:
     return result
 
 
+# Measures the overlap of two sets
 def jaccard(a: set, b: set) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
 
 
+# Drop exact duplicates globally and near duplicates within a company (the same role posted once per city)
 def dedupe(postings: list[dict], threshold: float) -> tuple[list[dict], Counter]:
-    """Drop exact duplicates globally and near duplicates within a company
-    (the same role posted once per city)."""
     dropped = Counter()
     seen_hashes = set()
     kept_by_company: dict[str, list[tuple[dict, set]]] = {}
@@ -216,10 +206,8 @@ def dedupe(postings: list[dict], threshold: float) -> tuple[list[dict], Counter]
     return kept, dropped
 
 
+# Round-robin across companies so no single company dominates
 def balance(postings: list[dict], target: int, max_per_company: int, seed: int) -> list[dict]:
-    """Round-robin across companies so no single company dominates.
-    Each round takes at most one posting per company, until the target or the
-    per-company cap is reached."""
     rng = random.Random(seed)
     queues: dict[str, list[dict]] = {}
     for posting in postings:
@@ -244,6 +232,7 @@ def balance(postings: list[dict], target: int, max_per_company: int, seed: int) 
     return selected
 
 
+# Summarizes what was collected and dropped
 def build_report(selected: list[dict], pool_size: int, drops: Counter, args) -> dict:
     per_company = Counter()
     per_ats = Counter()
@@ -266,8 +255,9 @@ def build_report(selected: list[dict], pool_size: int, drops: Counter, args) -> 
     }
 
 
+# Collects, filters, deduplicates and saves the postings
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="Collect raw software-internship postings from the public Greenhouse, Lever and Ashby job-board APIs for ...")
     parser.add_argument("--companies", default=str(DATA_DIR / "companies.csv"))
     parser.add_argument("--output", default=str(DATA_DIR / "raw_postings.jsonl"))
     parser.add_argument("--report", default=str(DATA_DIR / "raw_postings_report.json"))

@@ -1,14 +1,12 @@
-// Thin fetch wrapper for the InternAlign API.
-// `?.` keeps this module importable outside Vite (the unit tests run it in plain Node).
 const API_URL = import.meta.env?.VITE_API_URL || "http://127.0.0.1:8000";
 
-// The AI (RAG) analysis calls a language model and can be slow, so the limit is generous.
 const REQUEST_TIMEOUT_MS = 90_000;
 
 const TOKEN_KEY = "token";
 const USER_KEY = "user";
 
 export class ApiError extends Error {
+  // Builds an API error that carries the HTTP status
   constructor(message, status) {
     super(message);
     this.status = status;
@@ -16,7 +14,9 @@ export class ApiError extends Error {
 }
 
 export const session = {
+  // Returns the saved login token
   token: () => localStorage.getItem(TOKEN_KEY),
+  // Returns the saved user
   user: () => {
     try {
       return JSON.parse(localStorage.getItem(USER_KEY));
@@ -24,22 +24,26 @@ export const session = {
       return null;
     }
   },
+  // Saves the token and user
   save: (token, user) => {
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(USER_KEY, JSON.stringify(user));
   },
+  // Removes the saved session
   clear: () => {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
   },
 };
 
+// Default handler for an expired session
 let onUnauthorized = () => {};
+// Registers what to do when the session expires
 export function setUnauthorizedHandler(handler) {
   onUnauthorized = handler;
 }
 
-// FastAPI returns `detail` as a string (our errors) or a list (validation errors).
+// Turns an error response into a readable message
 function messageFrom(detail, fallback) {
   if (typeof detail === "string") return detail;
   if (Array.isArray(detail) && detail.length) {
@@ -51,11 +55,7 @@ function messageFrom(detail, fallback) {
   return fallback;
 }
 
-/**
- * api("/matches")
- * api("/login", { method: "POST", json: { email, password } })
- * api("/resume", { method: "POST", form: formData })
- */
+// Calls the backend with authentication and a timeout
 export async function api(path, {
   method = "GET", json, form, auth = true, timeoutMs = REQUEST_TIMEOUT_MS, responseType = "json",
 } = {}) {
@@ -89,7 +89,6 @@ export async function api(path, {
     : await response.json().catch(() => null);
 
   if (!response.ok) {
-    // An expired session on a protected route; login failures also return 401, so skip those.
     if (response.status === 401 && auth) onUnauthorized();
     throw new ApiError(messageFrom(data?.detail, "Something went wrong."), response.status);
   }

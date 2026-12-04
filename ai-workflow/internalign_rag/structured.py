@@ -1,17 +1,3 @@
-"""
-Component 1, the Knowledge Engine: the fine-tuned RoBERTa reads a posting and returns the project's
-structured record, exactly these eight fields:
-
-    {"required_skills": [], "preferred_skills": [], "experience_level": "", "tech_stack": [],
-     "responsibilities": [], "education": "", "company": "", "location": ""}
-
-The record is cached in data/structured_postings.jsonl (one line per posting, tagged with the model that made it)
-and the structured fields, not the raw posting text, are what the second vector store embeds
-(`knowledge_base.build_structured_index`).
-
-If the model folder, PyTorch or transformers is missing, `NerNotAvailable` is raised and the caller falls back to
-the older pipeline in which GPT reads the whole posting.
-"""
 from __future__ import annotations
 
 import json
@@ -29,7 +15,7 @@ MAX_RESPONSIBILITIES = 12
 
 
 class NerNotAvailable(Exception):
-    """The fine-tuned extractor cannot be loaded (model folder, torch or transformers missing)."""
+    pass
 
 
 _ner = None
@@ -38,20 +24,20 @@ _raw_texts: dict[str, str] | None = None
 _cache: dict[str, dict] | None = None
 
 
+# Names the extractor that made a cached record, so a new model never reuses old records
 def model_tag() -> str:
-    """Names the extractor that made a cached record, so a new model never reuses old records."""
     return Path(config.NER_MODEL_PATH).name
 
 
+# Load the fine-tuned model once (about 500 MB, a few seconds)
 def get_ner():
-    """Load the fine-tuned model once (about 500 MB, a few seconds)."""
     global _ner
     if _ner is None:
         folder = Path(config.NER_MODEL_PATH)
         if not (folder / "model.safetensors").exists() and not (folder / "pytorch_model.bin").exists():
             raise NerNotAvailable(
-                f"The fine-tuned extractor was not found at {folder}. Unzip internalign-roberta-base-run4.zip "
-                "into models/roberta-run4 (see SETUP.md), or set RAG_NER_MODEL."
+                f"The fine-tuned extractor was not found at {folder}. Copy models/roberta-demo from the "
+                "project zip (see SETUP.md), or set RAG_NER_MODEL."
             )
         try:
             from .ner import NerModel
@@ -59,21 +45,21 @@ def get_ner():
             _ner = NerModel(str(folder))
         except ImportError as error:
             raise NerNotAvailable(f"The extractor needs torch and transformers: {error}") from error
-        except Exception as error:  # a damaged or incompatible model folder
+        except Exception as error:
             raise NerNotAvailable(f"The extractor could not be loaded: {error}") from error
     return _ner
 
 
+# Forget the loaded model and caches (tests)
 def reset() -> None:
-    """Forget the loaded model and caches (tests)."""
     global _ner, _raw_texts, _cache
     _ner = None
     _raw_texts = None
     _cache = None
 
 
+# The posting text exactly as collected (the extractor was trained on this, not on index chunks)
 def raw_text(posting_id: str) -> str:
-    """The posting text exactly as collected (the extractor was trained on this, not on index chunks)."""
     global _raw_texts
     if _raw_texts is None:
         texts = {}
@@ -85,10 +71,12 @@ def raw_text(posting_id: str) -> str:
     return _raw_texts.get(posting_id) or knowledge_base.posting_text(posting_id)
 
 
+# Collapses whitespace in a string
 def _clean(text: str) -> str:
     return " ".join(str(text).split())
 
 
+# Removes duplicates while keeping order
 def _unique(items: list[str]) -> list[str]:
     seen = set()
     result = []
@@ -100,12 +88,13 @@ def _unique(items: list[str]) -> list[str]:
     return result
 
 
+# Turn the model's entities into the eight-field record (reading order, no duplicates)
 def record_from_entities(entities: list[dict]) -> dict:
-    """Turn the model's entities into the eight-field record (reading order, no duplicates)."""
     by_label: dict[str, list[dict]] = {}
     for entity in entities:
         by_label.setdefault(entity["label"], []).append(entity)
 
+    # Returns the unique texts of one label
     def texts(label: str, max_words: int | None = None) -> list[str]:
         found = []
         for entity in by_label.get(label, []):
@@ -114,6 +103,7 @@ def record_from_entities(entities: list[dict]) -> dict:
                 found.append(text)
         return _unique(found)
 
+    # Returns the highest-scoring text of one label
     def best(label: str) -> str:
         spans = by_label.get(label, [])
         if not spans:
@@ -132,17 +122,19 @@ def record_from_entities(entities: list[dict]) -> dict:
     }
 
 
+# Sort key: entity confidence
 def _score(entity: dict) -> float:
     return entity["score"]
 
 
+# Run the fine-tuned model on one posting text and return the structured record
 def extract_structured(text: str, ner=None) -> dict:
-    """Run the fine-tuned model on one posting text and return the structured record."""
     model = ner if ner is not None else get_ner()
     entities = model.extract(text, min_score=config.NER_MIN_SCORE)
     return record_from_entities(entities)
 
 
+# Loads cached structured records made by the current model
 def _load_cache() -> dict[str, dict]:
     global _cache
     if _cache is None:
@@ -163,8 +155,8 @@ def _load_cache() -> dict[str, dict]:
     return _cache
 
 
+# The cached structured record of a posting, extracting (and caching) it the first time
 def structured_for(posting_id: str, ner=None) -> dict:
-    """The cached structured record of a posting, extracting (and caching) it the first time."""
     with _lock:
         cache = _load_cache()
         if posting_id in cache:
@@ -182,8 +174,8 @@ def structured_for(posting_id: str, ner=None) -> dict:
     return record
 
 
+# Extract and cache every posting (used by `cli.py extract`)
 def extract_all(postings: list[dict], ner=None, progress=None) -> int:
-    """Extract and cache every posting (used by `cli.py extract`). Returns how many were newly extracted."""
     done = 0
     for number, posting in enumerate(postings, start=1):
         posting_id = posting.get("id", "")
@@ -199,8 +191,8 @@ def extract_all(postings: list[dict], ner=None, progress=None) -> int:
     return done
 
 
+# The requirement list the gap analysis works on: required skills first, then preferred, no duplicates
 def requirements_from(record: dict, limit: int) -> list[dict]:
-    """The requirement list the gap analysis works on: required skills first, then preferred, no duplicates."""
     items = []
     seen = set()
     for key, importance in (("required_skills", "required"), ("preferred_skills", "preferred")):
@@ -211,8 +203,8 @@ def requirements_from(record: dict, limit: int) -> list[dict]:
     return items[:limit]
 
 
+# What the structured vector store embeds for a posting: the fields, not the raw posting text
 def structured_text(metadata: dict, record: dict) -> str:
-    """What the structured vector store embeds for a posting: the fields, not the raw posting text."""
     lines = [f"{metadata.get('company', '') or record.get('company', '')} - {metadata.get('title', '')}"]
     location = metadata.get("location", "") or record.get("location", "")
     if location:
@@ -229,8 +221,8 @@ def structured_text(metadata: dict, record: dict) -> str:
     return "\n".join(lines)
 
 
+# Extract every posting, then embed the structured fields
 def build_structured_store(ner=None, progress=None) -> tuple[int, int]:
-    """Extract every posting, then embed the structured fields. Returns (newly extracted, documents indexed)."""
     source = Path(config.POSTINGS_PATH)
     if not source.exists():
         raise FileNotFoundError(f"{source} not found. Run `python fetch_postings.py` first.")

@@ -1,17 +1,3 @@
-"""
-Turn raw job postings into structured records.
-
-This is the rule-based baseline for Component 1 (Knowledge Engine). It is meant
-to be replaced/compared against the fine-tuned DistilBERT extractor and the
-GPT-4o prompt baseline, so it keeps the same output shape those will produce.
-
-Improvements over the first version:
-  * postings are split into sections (about / responsibilities / required /
-    preferred) so skills can be marked required vs preferred
-  * responsibilities come from the responsibilities section instead of any
-    line containing "build" or "design" (which pulled in company marketing copy)
-  * skill detection uses the shared taxonomy in backend/skills.py
-"""
 from __future__ import annotations
 
 import argparse
@@ -21,7 +7,7 @@ from pathlib import Path
 
 from .skills import find_skills
 
-MAX_LINE_CHARS = 350  # longer lines are almost always company blurbs, not requirements
+MAX_LINE_CHARS = 350
 
 _HEADER_KINDS = [
     ("preferred", r"preferred|nice to have|bonus|plus|good to have|extra credit|even better|skills you.?ll build|desired"),
@@ -40,8 +26,8 @@ _BULLET_RE = re.compile(r"^\s*(?:[-•*–]|\d+[.)])\s+")
 _BARE_BULLET_RE = re.compile(r"^\s*[-•*–]\s*$")
 
 
+# Read one JSON object per line, skipping malformed lines
 def read_jsonl(file_path: str) -> list[dict]:
-    """Read one JSON object per line, skipping malformed lines."""
     postings = []
     with open(file_path, "r", encoding="utf-8") as file:
         for line_number, line in enumerate(file, start=1):
@@ -55,6 +41,7 @@ def read_jsonl(file_path: str) -> list[dict]:
     return postings
 
 
+# Writes records to a JSONL file
 def write_jsonl(records: list[dict], file_path: str) -> None:
     output_path = Path(file_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,12 +50,11 @@ def write_jsonl(records: list[dict], file_path: str) -> None:
             file.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
+# Classify a short line as a section heading, or None if it is body text
 def _heading_kind(line: str) -> str | None:
-    """Classify a short line as a section heading, or None if it is body text."""
     stripped = line.strip().strip("*#:").strip()
     if not stripped or len(stripped) > 70 or _BULLET_RE.match(line):
         return None
-    # Headings rarely end with a period and are not full sentences.
     if stripped.endswith(".") or len(stripped.split()) > 9:
         return None
     for kind, regex in _HEADER_RES:
@@ -77,15 +63,14 @@ def _heading_kind(line: str) -> str | None:
     return None
 
 
+# Group posting lines into about / responsibilities / required / preferred / other
 def split_posting_sections(text: str) -> dict[str, list[str]]:
-    """Group posting lines into about / responsibilities / required / preferred / other."""
     sections: dict[str, list[str]] = {
         "about": [], "responsibilities": [], "required": [], "preferred": [], "other": [],
     }
     current = "about"
     for raw_line in text.splitlines():
         line = raw_line.strip()
-        # Skip blanks and bare bullet markers ("-" alone on a line is common in scraped text).
         if not line or _BARE_BULLET_RE.match(line):
             continue
         kind = _heading_kind(line)
@@ -96,17 +81,18 @@ def split_posting_sections(text: str) -> dict[str, list[str]]:
     return sections
 
 
+# Keeps only non-empty lines short enough to be requirements
 def _short(lines: list[str]) -> list[str]:
     return [line for line in lines if 0 < len(line) <= MAX_LINE_CHARS]
 
 
+# All known skills mentioned anywhere in `text` (kept for backwards compatibility)
 def extract_skills(text: str) -> list[str]:
-    """All known skills mentioned anywhere in `text` (kept for backwards compatibility)."""
     return find_skills(text)
 
 
+# Convert one raw posting into a structured record
 def parse_posting(posting: dict) -> dict:
-    """Convert one raw posting into a structured record."""
     text = posting.get("text", "") or ""
     sections = split_posting_sections(text)
 
@@ -115,14 +101,12 @@ def parse_posting(posting: dict) -> dict:
 
     preferred_skills = find_skills(preferred_text)
     required_skills = [s for s in find_skills(required_text) if s not in preferred_skills]
-    # Skills that only appear in "about" or unlabeled text still count, as required.
     leftover = find_skills("\n".join(sections["about"] + sections["other"]))
     required_skills = sorted(set(required_skills) | {s for s in leftover if s not in preferred_skills})
 
     qualification_lines = _short(sections["required"] + sections["preferred"])
     responsibilities = _short(sections["responsibilities"])
 
-    # Fall back to scanning all lines if the posting had no recognisable headings.
     all_lines = _short([
         _BULLET_RE.sub("", l).strip() for l in text.splitlines()
         if l.strip() and not _BARE_BULLET_RE.match(l)
@@ -151,6 +135,7 @@ def parse_posting(posting: dict) -> dict:
     }
 
 
+# Parses the collected postings into structured records
 def main():
     parser = argparse.ArgumentParser(description="Parse collected internship postings.")
     parser.add_argument("--input", default="data/raw_postings.jsonl", help="Input JSONL file")

@@ -1,10 +1,3 @@
-"""
-Knowledge base: chunk the collected postings, embed them, store them in a local
-FAISS index, and search it.
-
-Scores are cosine similarities (higher is better). The index is saved to disk
-with save_local and loaded once per process.
-"""
 from __future__ import annotations
 
 import json
@@ -20,11 +13,11 @@ _posting_chunks: dict = {}
 
 
 class IndexNotBuilt(Exception):
-    """Raised when a search is attempted before the index exists."""
+    pass
 
 
+# Read one JSON posting per line, skipping blank lines
 def read_postings(path: Path | str) -> list[dict]:
-    """Read one JSON posting per line, skipping blank lines."""
     postings = []
     with open(path, "r", encoding="utf-8") as file:
         for line in file:
@@ -34,18 +27,18 @@ def read_postings(path: Path | str) -> list[dict]:
     return postings
 
 
+# Swap the embedding model (used by tests)
 def set_embeddings(embeddings) -> None:
-    """Swap the embedding model (used by tests)."""
     global _embeddings
     _embeddings = embeddings
 
 
+# Loads the embedding model once
 def get_embeddings():
     global _embeddings
     if _embeddings is None:
         from langchain_huggingface import HuggingFaceEmbeddings
 
-        # Unit-length vectors make the inner product a cosine similarity for any model.
         _embeddings = HuggingFaceEmbeddings(
             model_name=config.EMBEDDING_MODEL,
             encode_kwargs={"normalize_embeddings": True},
@@ -53,8 +46,8 @@ def get_embeddings():
     return _embeddings
 
 
+# Forget the loaded index so the next call reads it from disk again
 def reset() -> None:
-    """Forget the loaded index so the next call reads it from disk again."""
     global _store, _store_path, _posting_info, _posting_chunks
     _store = None
     _store_path = None
@@ -62,12 +55,13 @@ def reset() -> None:
     _posting_chunks = {}
 
 
+# Checks whether the raw-text index exists
 def index_exists() -> bool:
     return (Path(config.VECTOR_DB_PATH) / "index.faiss").exists()
 
 
+# Map each posting id to its metadata, so lookups do not need a search
 def _remember_postings(store) -> None:
-    """Map each posting id to its metadata, so lookups do not need a search."""
     global _posting_info, _posting_chunks
     _posting_info = {}
     _posting_chunks = {}
@@ -82,21 +76,22 @@ def _remember_postings(store) -> None:
         chunks.append((document.metadata.get("chunk_index", 0), document.page_content))
 
 
+# Returns the settings that make FAISS use cosine similarity
 def _faiss_options() -> dict:
     from langchain_community.vectorstores.utils import DistanceStrategy
 
-    # Inner product on the unit-length vectors from get_embeddings() = cosine similarity.
     return {"distance_strategy": DistanceStrategy.MAX_INNER_PRODUCT}
 
 
+# Returns the number of chunks in the index
 def chunk_count() -> int:
     if not index_exists():
         return 0
     return _load_store().index.ntotal
 
 
+# Split every posting into overlapping chunks, each prefixed with company and title
 def build_documents(postings: list[dict]) -> list:
-    """Split every posting into overlapping chunks, each prefixed with company and title."""
     from langchain_core.documents import Document
     from langchain_text_splitters import RecursiveCharacterTextSplitter
 
@@ -127,8 +122,8 @@ def build_documents(postings: list[dict]) -> list:
     return documents
 
 
+# Embed all postings and save the FAISS index
 def build_index(postings_path: Path | str | None = None) -> int:
-    """Embed all postings and save the FAISS index. Returns the number of chunks stored."""
     global _store, _store_path
     from langchain_community.vectorstores import FAISS
 
@@ -151,8 +146,8 @@ def build_index(postings_path: Path | str | None = None) -> int:
     return len(documents)
 
 
+# Load the saved index once per process (and again if the path changes)
 def _load_store():
-    """Load the saved index once per process (and again if the path changes)."""
     global _store, _store_path
     from langchain_community.vectorstores import FAISS
 
@@ -162,8 +157,6 @@ def _load_store():
         )
     target = str(config.VECTOR_DB_PATH)
     if _store is None or _store_path != target:
-        # The index files are written by build_index on this machine, so loading
-        # the pickled document store is safe.
         _store = FAISS.load_local(
             target,
             get_embeddings(),
@@ -175,12 +168,11 @@ def _load_store():
     return _store
 
 
+# Top-k chunks for `query`, optionally limited to one posting
 def search(query: str, k: int | None = None, posting_id: str | None = None) -> list[dict]:
-    """Top-k chunks for `query`, optionally limited to one posting."""
     store = _load_store()
     wanted = k or config.TOP_K
     if posting_id:
-        # FAISS filters after the search, so look through every chunk to find this posting's.
         hits = store.similarity_search_with_score(
             query, k=wanted, filter={"posting_id": posting_id}, fetch_k=store.index.ntotal
         )
@@ -203,14 +195,14 @@ def search(query: str, k: int | None = None, posting_id: str | None = None) -> l
     return results
 
 
+# Company, title, location and URL of a posting, or None if it is not indexed
 def posting_metadata(posting_id: str) -> dict | None:
-    """Company, title, location and URL of a posting, or None if it is not indexed."""
     _load_store()
     return _posting_info.get(posting_id)
 
 
+# All indexed text of a posting, in reading order (chunk overlaps may repeat a few words)
 def posting_text(posting_id: str) -> str:
-    """All indexed text of a posting, in reading order (chunk overlaps may repeat a few words)."""
     _load_store()
     chunks = sorted(_posting_chunks.get(posting_id, []), key=_by_chunk_index)
     texts = []
@@ -219,17 +211,17 @@ def posting_text(posting_id: str) -> str:
     return "\n".join(texts)
 
 
-# ---- the structured store: one document per posting, built from the extracted fields (Component 1)
 _structured_store = None
 _structured_path = None
 
 
+# Checks whether the structured index exists
 def structured_index_exists() -> bool:
     return (Path(config.STRUCTURED_DB_PATH) / "index.faiss").exists()
 
 
+# Embed one document per posting
 def build_structured_index(entries: list[dict]) -> int:
-    """Embed one document per posting. Each entry: posting_id, company, title, location, url, text (the fields)."""
     global _structured_store, _structured_path
     from langchain_community.vectorstores import FAISS
     from langchain_core.documents import Document
@@ -256,6 +248,7 @@ def build_structured_index(entries: list[dict]) -> int:
     return len(documents)
 
 
+# Loads the structured vector store once
 def _load_structured_store():
     global _structured_store, _structured_path
     from langchain_community.vectorstores import FAISS
@@ -269,8 +262,8 @@ def _load_structured_store():
     return _structured_store
 
 
+# Top-k postings for `query`, searched over the structured fields (same result shape as `search`)
 def search_structured(query: str, k: int = 20) -> list[dict]:
-    """Top-k postings for `query`, searched over the structured fields (same result shape as `search`)."""
     store = _load_structured_store()
     results = []
     for document, score in store.similarity_search_with_score(query, k=k):
@@ -285,20 +278,17 @@ def search_structured(query: str, k: int = 20) -> list[dict]:
     return results
 
 
+# Sort key: chunk position
 def _by_chunk_index(item: tuple) -> int:
     return item[0]
 
 
+# Rank postings against a resume
 def match_postings(queries: list[str], top_postings: int = 10, chunks_per_query: int = 20,
                    structured: bool | None = None) -> list[dict]:
-    """
-    Rank postings against a resume. Each query (a resume section) finds its
-    closest chunks; a posting's score for a query is its best chunk, and the
-    final score is the average over all queries.
-    """
     if not queries:
         return []
-    if structured is None:  # use the structured store whenever it has been built
+    if structured is None:
         structured = structured_index_exists()
     find = search_structured if structured else search
     best_per_query: dict[str, list[float]] = {}
@@ -328,5 +318,6 @@ def match_postings(queries: list[str], top_postings: int = 10, chunks_per_query:
     return ranked[:top_postings]
 
 
+# Sort key: match score
 def _by_score(item: dict) -> float:
     return item["score"]

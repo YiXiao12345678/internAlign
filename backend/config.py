@@ -1,4 +1,3 @@
-"""Settings read from environment variables (or a .env file in the project root)."""
 import os
 import warnings
 from pathlib import Path

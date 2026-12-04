@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { logoColor, prettyCompany, scoreBand } from "../utils";
 
+// Card for one ranked match
 export default function JobCard({ match, selected, onSelect }) {
   const company = prettyCompany(match.company);
   const hasScore = match.score != null;

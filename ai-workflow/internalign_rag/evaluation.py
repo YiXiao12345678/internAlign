@@ -1,19 +1,3 @@
-"""
-Evaluation metrics for the InternAlign analysis (rule-based baseline and RAG).
-
-Metric families (all standard in information retrieval / classification / RAG work):
-
-  * Classification: per-class precision, recall, F1, macro-F1, accuracy,
-    Cohen's kappa (agreement between two labelers, corrected for chance).
-  * Retrieval / ranking: Precision@k, nDCG@k (binary relevance), reciprocal
-    rank, and lift over the random baseline.
-  * Paired comparison: mean difference with a bootstrap confidence interval,
-    win rate (the probability that A beats B, equal to the ROC-AUC of the
-    pairwise comparison, ties count half), an exact sign test and Cohen's d_z.
-  * Faithfulness (groundedness): the share of generated evidence that can be
-    found in the source document. This is the deterministic analogue of the
-    "faithfulness" metric used by RAG evaluation toolkits.
-"""
 from __future__ import annotations
 
 import math
@@ -23,7 +7,6 @@ import statistics
 
 STATUSES = ("Supported", "Partially supported", "Not found")
 
-# Role families, a weak label taken from the posting title
 _ML_TITLE = re.compile(
     r"machine learning|\bml\b|\bai\b|\ba\.i\.|artificial|deep learning|computer vision|\bnlp\b|"
     r"data scien|applied scien|research|\bllm|generative|perception|autonomy",
@@ -36,8 +19,8 @@ _SE_TITLE = re.compile(
 )
 
 
+# 'SE', 'AIML', 'hybrid' (both signals in the title) or 'other'
 def role_family(title: str) -> str:
-    """'SE', 'AIML', 'hybrid' (both signals in the title) or 'other'."""
     title = title or ""
     ml = bool(_ML_TITLE.search(title))
     se = bool(_SE_TITLE.search(title))
@@ -50,27 +33,26 @@ def role_family(title: str) -> str:
     return "other"
 
 
-# Text helpers
+# Lowercase and collapse everything except letters, digits, + and # to single spaces
 def normalize(text: str) -> str:
-    """Lowercase and collapse everything except letters, digits, + and # to single spaces."""
     return re.sub(r"[^a-z0-9+#]+", " ", (text or "").lower()).strip()
 
 
+# Checks that a quote really appears in a source text
 def appears_in(quote: str, source: str) -> bool:
     needle = normalize(quote)
     return len(needle) >= 3 and needle in normalize(source)
 
 
+# Share of non-empty lines with at most one word
 def one_word_line_ratio(text: str) -> float:
-    """Share of non-empty lines with at most one word. High values mean the PDF text came out
-    fragmented, which makes evidence quotes and section detection unreliable."""
     lines = [line for line in (text or "").splitlines() if line.strip()]
     if not lines:
         return 0.0
     return sum(1 for line in lines if len(line.split()) <= 1) / len(lines)
 
 
-# Classification metrics
+# Builds a confusion matrix of true against predicted labels
 def confusion_matrix(y_true, y_pred, labels=STATUSES) -> dict:
     matrix = {t: {p: 0 for p in labels} for t in labels}
     for truth, pred in zip(y_true, y_pred):
@@ -79,8 +61,8 @@ def confusion_matrix(y_true, y_pred, labels=STATUSES) -> dict:
     return matrix
 
 
+# Per-class precision / recall / F1 plus macro-F1 and accuracy
 def precision_recall_f1(y_true, y_pred, labels=STATUSES) -> dict:
-    """Per-class precision / recall / F1 plus macro-F1 and accuracy. Undefined values are None."""
     matrix = confusion_matrix(y_true, y_pred, labels)
     per_class = {}
     f1_values = []
@@ -110,8 +92,8 @@ def precision_recall_f1(y_true, y_pred, labels=STATUSES) -> dict:
     }
 
 
+# Cohen's kappa for two labelers over the same items
 def cohen_kappa(a, b, labels=STATUSES) -> dict:
-    """Cohen's kappa for two labelers over the same items."""
     pairs = [(x, y) for x, y in zip(a, b) if x in labels and y in labels]
     n = len(pairs)
     if n == 0:
@@ -129,8 +111,8 @@ def cohen_kappa(a, b, labels=STATUSES) -> dict:
     return {"kappa": kappa, "agreement": observed, "n": n}
 
 
+# 95% Wilson score interval for a proportion (well behaved for small n and for 0 or 100%)
 def wilson_interval(successes: int, n: int, z: float = 1.96):
-    """95% Wilson score interval for a proportion (well behaved for small n and for 0 or 100%)."""
     if n == 0:
         return (None, None)
     p = successes / n
@@ -140,16 +122,14 @@ def wilson_interval(successes: int, n: int, z: float = 1.96):
     return (max(0.0, centre - half), min(1.0, centre + half))
 
 
+# Returns a count, rate and 95% interval
 def rate(successes: int, n: int) -> dict:
     low, high = wilson_interval(successes, n)
     return {"k": successes, "n": n, "rate": (successes / n) if n else None, "ci95": [low, high]}
 
 
-# --------------------------------------------------------------------------
-# Paired comparison
-# --------------------------------------------------------------------------
+# Two-sided exact binomial (sign) test p-value; ties are excluded by the caller
 def exact_sign_test(wins: int, losses: int) -> float | None:
-    """Two-sided exact binomial (sign) test p-value; ties are excluded by the caller."""
     n = wins + losses
     if n == 0:
         return None
@@ -158,6 +138,7 @@ def exact_sign_test(wins: int, losses: int) -> float | None:
     return min(1.0, 2 * tail)
 
 
+# Estimates a confidence interval for a mean by resampling
 def bootstrap_mean_ci(values, n_boot: int = 2000, seed: int = 152, alpha: float = 0.05):
     values = list(values)
     if not values:
@@ -173,8 +154,8 @@ def bootstrap_mean_ci(values, n_boot: int = 2000, seed: int = 152, alpha: float 
     return (low, high)
 
 
+# Compare A with B on the same items
 def paired_comparison(scores_a, scores_b, seed: int = 152) -> dict:
-    """Compare A with B on the same items. Items where either score is None are dropped."""
     pairs = [(a, b) for a, b in zip(scores_a, scores_b) if a is not None and b is not None]
     n = len(pairs)
     if n == 0:
@@ -201,20 +182,20 @@ def paired_comparison(scores_a, scores_b, seed: int = 152) -> dict:
     }
 
 
-# Ranking metrics (binary relevance)
+# Computes the share of relevant results in the top k
 def precision_at_k(relevance: list[int], k: int) -> float:
     if k <= 0:
         return 0.0
     return sum(relevance[:k]) / k
 
 
+# Computes discounted cumulative gain at k
 def dcg_at_k(relevance: list[int], k: int) -> float:
     return sum(rel / math.log2(rank + 2) for rank, rel in enumerate(relevance[:k]))
 
 
+# nDCG@k
 def ndcg_at_k(relevance: list[int], k: int, total_relevant: int | None = None) -> float | None:
-    """nDCG@k. `total_relevant` is the number of relevant items in the whole corpus; when it is
-    omitted the ideal ranking is built from the relevant items inside the list."""
     if total_relevant is None:
         total_relevant = sum(relevance)
     ideal = dcg_at_k([1] * min(total_relevant, k), k)
@@ -223,6 +204,7 @@ def ndcg_at_k(relevance: list[int], k: int, total_relevant: int | None = None) -
     return dcg_at_k(relevance, k) / ideal
 
 
+# Returns one over the rank of the first relevant result
 def reciprocal_rank(relevance: list[int]) -> float:
     for rank, rel in enumerate(relevance, start=1):
         if rel:
@@ -230,6 +212,7 @@ def reciprocal_rank(relevance: list[int]) -> float:
     return 0.0
 
 
+# Summarizes ranking metrics for one list
 def ranking_summary(relevance: list[int], base_rate: float, total_relevant: int) -> dict:
     p5 = precision_at_k(relevance, 5)
     return {
@@ -242,7 +225,7 @@ def ranking_summary(relevance: list[int], base_rate: float, total_relevant: int)
     }
 
 
-# Descriptive statistics
+# Returns the q-th percentile of the values
 def percentile(values, q: float):
     values = sorted(values)
     if not values:
@@ -251,6 +234,7 @@ def percentile(values, q: float):
     return values[index]
 
 
+# Returns count, mean, median and range of the values
 def summarize(values) -> dict:
     values = [v for v in values if v is not None]
     if not values:

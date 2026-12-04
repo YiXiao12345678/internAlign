@@ -5,6 +5,7 @@ from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text, Uniq
 from .database import Base
 
 
+# Returns the current UTC time
 def _now():
     return datetime.now(timezone.utc)
 
@@ -20,12 +21,6 @@ class User(Base):
 
 
 class Resume(Base):
-    """
-    One row per upload. The newest row for a user is their active resume.
-    The original file is kept on disk (stored_path) and never modified, as the
-    proposal requires; `text` is the extracted text used for analysis.
-    """
-
     __tablename__ = "resumes"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -37,8 +32,6 @@ class Resume(Base):
 
 
 class ClarificationAnswer(Base):
-    """A user's confirmed answer to one requirement for one posting."""
-
     __tablename__ = "clarification_answers"
     __table_args__ = (
         UniqueConstraint("user_id", "posting_id", "requirement", name="uq_clarification_answer"),
@@ -54,8 +47,6 @@ class ClarificationAnswer(Base):
 
 
 class TailoringEdit(Base):
-    """A user's review decision for one fact-backed tailoring suggestion."""
-
     __tablename__ = "tailoring_edits"
     __table_args__ = (
         UniqueConstraint("user_id", "posting_id", "requirement", name="uq_tailoring_edit"),

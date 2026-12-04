@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowRight, LockKeyhole, Mail, UserRound } from "lucide-react";
 import { api } from "./api";
 
+// Sign-up and login screen
 function Auth({ onLogin }) {
   const [mode, setMode] = useState("login");
   const [form, setForm] = useState({
@@ -13,6 +14,7 @@ function Auth({ onLogin }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
+  // Updates one form field
   function updateField(event) {
     setForm({
       ...form,
@@ -20,6 +22,7 @@ function Auth({ onLogin }) {
     });
   }
 
+  // Signs up or logs in with the form values
   async function submitForm(event) {
     event.preventDefault();
 
@@ -36,7 +39,6 @@ function Auth({ onLogin }) {
         });
       }
 
-      // After signing up we log straight in instead of asking the user to type it all again.
       const data = await api("/login", {
         method: "POST",
         auth: false,

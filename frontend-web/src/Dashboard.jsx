@@ -29,11 +29,13 @@ const NAV = [
 const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".txt"];
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 
+// Scrolls an element into view, respecting reduced motion
 function scrollTo(element) {
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   element?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
 }
 
+// Main screen: resume, ranked matches, postings and analysis
 export default function Dashboard({ user, onLogout, onDeleteAccount }) {
   const fileInput = useRef(null);
   const analysisRef = useRef(null);
@@ -58,13 +60,11 @@ export default function Dashboard({ user, onLogout, onDeleteAccount }) {
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
   const [analysisNotice, setAnalysisNotice] = useState("");
-  // "rag" = retrieval + language model (ai-workflow/), the main engine. "rules" = keyword matching, used as
-  // the fallback whenever the AI cannot answer.
   const [engine, setEngine] = useState("rag");
 
-  // Load the posting catalog for browsing, even before a resume is uploaded.
   useEffect(() => {
     let cancelled = false;
+    // Loads the posting catalog
     async function load() {
       try {
         const postingResult = await api("/postings");
@@ -85,7 +85,6 @@ export default function Dashboard({ user, onLogout, onDeleteAccount }) {
         setMatches(ranked);
         setSelectedId(ranked.matches[0]?.posting_id ?? null);
       } catch (err) {
-        // 404 just means "no resume uploaded yet".
         if (!cancelled && !(err instanceof ApiError && err.status === 404)) setError(err.message);
       } finally {
         if (!cancelled) setLoading(false);
@@ -97,10 +96,10 @@ export default function Dashboard({ user, onLogout, onDeleteAccount }) {
     };
   }, []);
 
-  // Load the complete posting record for the browse/detail view.
   useEffect(() => {
     if (!selectedPostingId) return undefined;
     let cancelled = false;
+    // Loads the full record of the selected posting
     async function loadPostingDetail() {
       setPostingDetailLoading(true);
       try {
@@ -118,10 +117,10 @@ export default function Dashboard({ user, onLogout, onDeleteAccount }) {
     };
   }, [selectedPostingId]);
 
-  // Load the gap analysis whenever the selected posting (or resume) changes.
   useEffect(() => {
     if (!selectedId || !resume) return undefined;
     let cancelled = false;
+    // Loads the gap analysis, falling back to rules if the AI fails
     async function loadAnalysis() {
       setAnalysisLoading(true);
       setAnalysisError("");
@@ -149,6 +148,7 @@ export default function Dashboard({ user, onLogout, onDeleteAccount }) {
     };
   }, [selectedId, resume?.id, engine]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Checks and uploads a resume file
   async function uploadFile(file) {
     if (!file) return;
     setError("");
@@ -171,6 +171,7 @@ export default function Dashboard({ user, onLogout, onDeleteAccount }) {
       const ranked = await api("/matches");
       setResume(savedResume);
       setMatches(ranked);
+      switchToAi();
       setSelectedId(ranked.matches[0]?.posting_id ?? null);
     } catch (err) {
       setError(err.message);
@@ -180,29 +181,42 @@ export default function Dashboard({ user, onLogout, onDeleteAccount }) {
     }
   }
 
+  // Opens the file picker
   function pickFile() {
     fileInput.current?.click();
   }
 
+  // Goes back to AI analysis, so a fallback on one posting does not stick to the next
+  function switchToAi() {
+    setAnalysisNotice("");
+    setEngine("rag");
+  }
+
+  // Selects a match and scrolls to its analysis
   function selectPosting(id) {
+    switchToAi();
     setSelectedId(id);
     requestAnimationFrame(() => scrollTo(analysisRef.current));
   }
 
+  // Selects a posting while browsing
   function selectBrowsePosting(id) {
     setSelectedPostingId(id);
     requestAnimationFrame(() => scrollTo(document.querySelector(".posting-detail-section")));
   }
 
+  // Analyzes the browsed posting, asking for a resume first
   function analyzeBrowsePosting() {
     if (!resume) {
       pickFile();
       return;
     }
+    switchToAi();
     setSelectedId(selectedPostingId);
     requestAnimationFrame(() => scrollTo(analysisRef.current));
   }
 
+  // Switches the view and closes the menu
   function go(nextView) {
     setView(nextView);
     setMenuOpen(false);
@@ -236,10 +250,7 @@ export default function Dashboard({ user, onLogout, onDeleteAccount }) {
         error={analysisError}
         notice={analysisNotice}
         engine={engine}
-        onEngineChange={(nextEngine) => {
-          setAnalysisNotice("");
-          setEngine(nextEngine);
-        }}
+        onRetryAi={switchToAi}
       />
     </section>
   );
@@ -352,12 +363,8 @@ export default function Dashboard({ user, onLogout, onDeleteAccount }) {
                 >
                   <div>
                     <span className="hero-label">YOUR CAREER DASHBOARD</span>
-                    <h2>{resume ? "Here's how your resume lines up." : "Find internships that fit your story."}</h2>
-                    <p>
-                      {resume
-                        ? `Your resume is compared against ${matches?.total ?? 0} internship postings. Pick one to see what's supported and what's missing.`
-                        : "Upload your resume (or drop it here) and compare your experience against real job requirements."}
-                    </p>
+                    <h2>{resume ? "Start matching your resume to job postings here" : "Find internships that fit your story."}</h2>
+                    {!resume && <p>Upload your resume (or drop it here) and compare your experience against real job requirements.</p>}
                     <button className="primary-button" onClick={pickFile} disabled={uploading}>
                       <Upload size={18} />
                       {uploading ? "Uploading…" : resume ? "Replace resume" : "Upload resume"}

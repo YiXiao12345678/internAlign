@@ -1,23 +1,3 @@
-"""
-Text preparation for the DistilBERT posting extractor (pure Python, no model needed).
-
-The model reads a posting as a list of words. Training (annotation/convert_to_bio.py) and
-prediction (ner.py) must prepare the text in exactly the same way, so both use this file.
-
-Section markers
-  Whether a skill is REQUIRED or PREFERRED depends on the heading above it ("Qualifications",
-  "Nice to have", "Bonus"...). A 512-token window often does not contain that heading, so the
-  model cannot see it. This file finds the heading of every line and puts a one-word marker
-  at the start of EVERY line saying which kind of section the line is in:
-
-      [REQ]    requirements / qualifications / "who you are"
-      [PREF]   preferred / nice to have / bonus
-      [DUTY]   responsibilities / "what you'll do"
-      [ABOUT]  company intro, benefits, legal text, everything else (also the default at the start)
-
-  Markers are extra words. They are always tagged "O" in training and are skipped when
-  predictions are mapped back to characters in the posting.
-"""
 import re
 
 TOKEN_PATTERN = re.compile(r"\w+|[^\w\s]", re.UNICODE)
@@ -32,7 +12,6 @@ MARKER_WORDS = ["[REQ]", "[PREF]", "[DUTY]", "[ABOUT]"]
 
 _QUOTE = "['’]?"
 
-# Checked in this order, so "Preferred Qualifications" is preferred, not required.
 _PREFERRED = re.compile(
     r"\b(preferred|nice[- ]to[- ]haves?|bonus|good to have|desirable|even better|"
     r"big differentiators|added plus|extra credit|we" + _QUOTE + r"d love if|we prefer|set you apart|"
@@ -62,7 +41,6 @@ _ABOUT = re.compile(
     r"program details|work schedule|additional (information|details)|what to expect|"
     r"export|itar)"
 )
-# "Nice to have: ..." at the start of one bullet applies to that line only.
 _INLINE_PREFERRED = re.compile(
     r"^\W*(preferred|bonus|nice[- ]to[- ]haves?|desirable|good to have)\b[^:]{0,40}:", re.IGNORECASE
 )
@@ -71,19 +49,18 @@ _BULLET = re.compile(r"^[\s\-\*•·●▪‣◦–—>]+")
 _ALNUM = re.compile(r"[A-Za-z0-9]")
 
 
+# Return the section kind if this line is a heading, otherwise None
 def heading_section(line: str):
-    """Return the section kind if this line is a heading, otherwise None."""
     plain = _BULLET.sub("", line).strip()
     if not plain:
         return None
     if ":" in plain and plain.split(":", 1)[1].strip():
-        return None  # "Nice to have: Rust" is one line of content, not a heading
+        return None
     words = plain.split()
     bullet = plain != line.strip()
     short = len(words) <= 12 and len(plain) <= 90
     lowered = plain.lower().rstrip(":").strip()
     if bullet:
-        # A bullet is a heading only when it is nothing but a "bonus / nice to have" label.
         if len(words) <= 5 and _PREFERRED.search(lowered):
             return "preferred"
         return None
@@ -100,8 +77,8 @@ def heading_section(line: str):
     return None
 
 
+# Yield (line_start, line_end, section) for every line of the text
 def line_sections(text: str):
-    """Yield (line_start, line_end, section) for every line of the text."""
     current = "about"
     position = 0
     for line in text.split("\n"):
@@ -118,11 +95,8 @@ def line_sections(text: str):
         yield start, end, section
 
 
+# Cut a posting into words, with a section marker at the start of every line
 def prepare(text: str, markers: bool = True):
-    """
-    Cut a posting into words, with a section marker at the start of every line.
-    Returns (words, offsets): offsets[i] = (start, end) in text, or None for a marker word.
-    """
     words = []
     offsets = []
     tokens = []
@@ -150,5 +124,6 @@ def prepare(text: str, markers: bool = True):
     return words, offsets
 
 
+# Checks whether a word is a section marker
 def is_marker(word: str) -> bool:
     return word in MARKER_WORDS

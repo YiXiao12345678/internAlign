@@ -1,31 +1,3 @@
-"""
-Evaluation harness for InternAlign: rule-based baseline vs. the RAG analysis.
-
-Run from the project root (virtual environment active, OPENAI_API_KEY in .env,
-FAISS index built with `python ai-workflow/cli.py index`):
-
-    python ai-workflow/evaluate.py run                      # ~60 GPT-4o-mini calls, a few minutes
-    python ai-workflow/evaluate.py run --skip-rag           # baseline only, no API key needed
-    python ai-workflow/evaluate.py run --n-per-family 25    # larger sample
-    python ai-workflow/evaluate.py score-labels data/eval/labeling_sheet.csv
-
-Outputs go to data/eval/: eval_results.json, eval_summary.md, rag_requirements.csv,
-labeling_sheet.csv and rag_pairs.jsonl (a cache, so an interrupted run can resume).
-
-What is measured (see ai-workflow/EVALUATION.md for the reasoning):
-
-  1. Discrimination: does a resume's score for a posting depend on how well the resume fits
-     it? SE resume vs AI/ML resume on SE postings and on AI/ML postings (paired comparison).
-  2. Faithfulness: how much generated evidence was real (before the guard), and a post-guard
-     audit that no unsupported evidence is shown.
-  3. Unsupported-claim check against a keyword oracle: for requirements that map to one
-     taxonomy skill, does RAG mark "Supported" when the resume never mentions it?
-  4. Agreement with the rule-based baseline (Cohen's kappa) on the same requirements.
-  5. Retrieval: Precision@5/10, nDCG@10, MRR for resume-to-posting matching, with the role
-     family taken from the posting title as a weak relevance label, and lift over random.
-  6. Efficiency: latency and an estimated cost per analysis.
-  7. Human labels (optional): precision / recall / F1 per status from a labeling sheet.
-"""
 from __future__ import annotations
 
 import argparse
@@ -43,7 +15,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT))
 
-from internalign_rag import evaluation as ev  # noqa: E402
+from internalign_rag import evaluation as ev
 
 SUPPORTED, PARTIAL, NOT_FOUND = ev.STATUSES
 
@@ -51,17 +23,13 @@ DEFAULT_RESUMES = {
     "SE": "data/resume/yuji_n_resume_SE.pdf",
     "AIML": "data/resume/yuji_n_resume.pdf",
 }
-# Which role family each resume is written for (used as the relevance label for retrieval).
 RESUME_FOCUS = {"SE": {"SE", "hybrid"}, "AIML": {"AIML", "hybrid"}}
 
-# GPT-4o-mini list prices in USD per million tokens. Check the current price page before quoting.
 PRICE_IN_PER_M = 0.15
 PRICE_OUT_PER_M = 0.60
 
 
-# --------------------------------------------------------------------------
-# Loading
-# --------------------------------------------------------------------------
+# Reads a JSONL file, skipping blank lines
 def read_jsonl(path: Path) -> list[dict]:
     rows = []
     with open(path, "r", encoding="utf-8") as file:
@@ -72,6 +40,7 @@ def read_jsonl(path: Path) -> list[dict]:
     return rows
 
 
+# Loads the evaluation resumes and their text
 def load_resumes(paths: dict[str, str]) -> dict[str, dict]:
     from backend.resume_parser import extract_resume_text
 
@@ -90,8 +59,8 @@ def load_resumes(paths: dict[str, str]) -> dict[str, dict]:
     return resumes
 
 
+# Stratified random sample of posting ids from the two strict role families
 def sample_postings(postings: list[dict], n_per_family: int, seed: int) -> dict[str, list[str]]:
-    """Stratified random sample of posting ids from the two strict role families."""
     rng = random.Random(seed)
     by_family = defaultdict(list)
     for posting in postings:
@@ -106,7 +75,7 @@ def sample_postings(postings: list[dict], n_per_family: int, seed: int) -> dict[
     return sample
 
 
-# Baseline (rule-based)
+# Runs the rule-based analysis for every resume and posting
 def run_baseline(resumes: dict, postings: list[dict]) -> dict[str, dict[str, dict]]:
     from backend import gap_analysis
 
@@ -116,6 +85,7 @@ def run_baseline(resumes: dict, postings: list[dict]) -> dict[str, dict[str, dic
     }
 
 
+# Computes ranking quality metrics for one ranked list
 def ranking_metrics(ranked_ids: list[str], family_by_id: dict, relevant_families: set) -> dict:
     relevance = [1 if family_by_id.get(pid) in relevant_families else 0 for pid in ranked_ids]
     total_relevant = sum(1 for fam in family_by_id.values() if fam in relevant_families)
@@ -123,6 +93,7 @@ def ranking_metrics(ranked_ids: list[str], family_by_id: dict, relevant_families
     return ev.ranking_summary(relevance, base_rate, total_relevant)
 
 
+# Scores the rule-based ranking for each resume
 def baseline_retrieval(baseline: dict, family_by_id: dict) -> dict:
     out = {}
     for key, analyses in baseline.items():
@@ -131,15 +102,14 @@ def baseline_retrieval(baseline: dict, family_by_id: dict) -> dict:
     return out
 
 
+# Paired comparison of the SE resume and the AI/ML resume on each posting family
 def discrimination(score_by_resume: dict[str, dict[str, float | None]], ids_by_family: dict) -> dict:
-    """Paired comparison of the SE resume and the AI/ML resume on each posting family."""
     out = {}
     if "SE" not in score_by_resume or "AIML" not in score_by_resume:
         return out
     for family, ids in ids_by_family.items():
         se = [score_by_resume["SE"].get(pid) for pid in ids]
         aiml = [score_by_resume["AIML"].get(pid) for pid in ids]
-        # Expected direction: the resume written for a family should win on that family.
         if family == "SE":
             comparison = ev.paired_comparison(se, aiml)
             comparison["expected"] = "SE resume scores higher than AI/ML resume"
@@ -150,19 +120,21 @@ def discrimination(score_by_resume: dict[str, dict[str, float | None]], ids_by_f
     return out
 
 
-# RAG
+# Runs the RAG analysis for one posting
 def default_analyze(resume_text: str, posting_id: str) -> dict:
     from internalign_rag import analysis
 
     return analysis.analyze(resume_text, posting_id)
 
 
+# Ranks postings against a resume with the vector index
 def default_match(resume_text: str, top: int) -> list[dict]:
     from internalign_rag import analysis, knowledge_base
 
     return knowledge_base.match_postings(analysis.resume_queries(resume_text), top_postings=top)
 
 
+# Runs the RAG analysis over a sample of postings, reusing cached results
 def run_rag(resumes, sample, analyze_fn, cache_path: Path, fresh: bool, log=print) -> list[dict]:
     cache = {}
     if cache_path.exists() and not fresh:
@@ -187,7 +159,7 @@ def run_rag(resumes, sample, analyze_fn, cache_path: Path, fresh: bool, log=prin
                     result = None
                     try:
                         result = analyze_fn(info["text"], posting_id)
-                    except Exception as exc:  # a failed call is data too
+                    except Exception as exc:
                         error = f"{type(exc).__name__}: {exc}"
                     row = {
                         "resume": key,
@@ -208,24 +180,24 @@ def run_rag(resumes, sample, analyze_fn, cache_path: Path, fresh: bool, log=prin
     return rows
 
 
+# The one taxonomy skill a requirement names, or None if it names none or several
 def single_skill(requirement: str) -> str | None:
-    """The one taxonomy skill a requirement names, or None if it names none or several."""
     from backend.skills import find_skills
 
     skills = find_skills(requirement)
     return skills[0] if len(skills) == 1 else None
 
 
+# Keyword oracle: 'present' (explicit mention), 'related' (only a related skill) or 'absent'
 def oracle_status(skill: str, resume_text: str) -> str:
-    """Keyword oracle: 'present' (explicit mention), 'related' (only a related skill) or 'absent'."""
     from backend import gap_analysis
 
     status = gap_analysis.analyze_skill(skill, resume_text)["status"]
     return {SUPPORTED: "present", PARTIAL: "related", NOT_FOUND: "absent"}[status]
 
 
+# One flat row per requirement the RAG analysis returned
 def requirement_rows(rag_rows, resumes, baseline, postings_by_id) -> list[dict]:
-    """One flat row per requirement the RAG analysis returned."""
     out = []
     for row in rag_rows:
         result = row.get("result")
@@ -254,6 +226,7 @@ def requirement_rows(rag_rows, resumes, baseline, postings_by_id) -> list[dict]:
     return out
 
 
+# Measures how many quotes are really in the resume
 def faithfulness(rag_rows, resumes) -> dict:
     out = {}
     for key in resumes:
@@ -262,7 +235,6 @@ def faithfulness(rag_rows, resumes) -> dict:
         removed = sum(r["result"].get("unverified_quotes_removed", 0) for r in rows)
         listed = sum(len(r["result"]["requirements"]) for r in rows)
         ungrounded = sum(r["result"].get("ungrounded_requirements_removed", 0) for r in rows)
-        # Post-guard audit, using the resume text and the evidence the user would actually see.
         shown_unverified = 0
         supported_no_evidence = 0
         for r in rows:
@@ -284,6 +256,7 @@ def faithfulness(rag_rows, resumes) -> dict:
     return out
 
 
+# Compares statuses with a keyword check of the resume
 def oracle_check(req_rows) -> dict:
     out = {}
     for key in sorted({r["resume"] for r in req_rows}):
@@ -311,6 +284,7 @@ def oracle_check(req_rows) -> dict:
     return out
 
 
+# Measures agreement between the RAG and rule-based statuses
 def agreement_with_baseline(req_rows) -> dict:
     aligned = [r for r in req_rows if r["baseline_status"] in ev.STATUSES]
     rag = [r["rag_status"] for r in aligned]
@@ -320,6 +294,7 @@ def agreement_with_baseline(req_rows) -> dict:
     return result
 
 
+# Counts statuses by resume and role family
 def status_mix(rag_rows) -> dict:
     out = {}
     for key in sorted({r["resume"] for r in rag_rows}):
@@ -338,6 +313,7 @@ def status_mix(rag_rows) -> dict:
     return out
 
 
+# Scores the vector-search ranking for each resume
 def rag_retrieval(resumes, family_by_id, match_fn, top=20) -> dict:
     out = {}
     for key, info in resumes.items():
@@ -356,6 +332,7 @@ def rag_retrieval(resumes, family_by_id, match_fn, top=20) -> dict:
     return out
 
 
+# Summarizes latency and estimated token use
 def efficiency(rag_rows, resumes) -> dict:
     latencies = [r["latency_s"] for r in rag_rows if not r["error"]]
     est_in, est_out = [], []
@@ -363,7 +340,6 @@ def efficiency(rag_rows, resumes) -> dict:
         if r["error"] or not r.get("result"):
             continue
         resume_chars = min(resumes[r["resume"]]["chars"], 6000)
-        # prompt template (~1.6k chars) + resume + up to 8 chunks of ~900 chars; 4 chars per token
         est_in.append((1600 + resume_chars + 900 * r["result"].get("retrieved_chunks", 8)) / 4)
         est_out.append(len(json.dumps(r["result"]["requirements"])) / 4)
     cost = [(i * PRICE_IN_PER_M + o * PRICE_OUT_PER_M) / 1_000_000 for i, o in zip(est_in, est_out)]
@@ -379,14 +355,12 @@ def efficiency(rag_rows, resumes) -> dict:
     }
 
 
-# Labeling sheet and human-label scoring
 LABEL_COLUMNS = ["row_id", "resume", "posting_id", "company", "title", "requirement", "importance",
                  "rag_status", "evidence", "oracle", "human_status", "notes"]
 
 
+# Rows for a person to label
 def build_labeling_sheet(req_rows, per_resume: int = 25, seed: int = 152) -> list[dict]:
-    """Rows for a person to label. Every disputed claim comes first, then unmapped 'Supported'
-    claims, then a random mix of the rest."""
     rng = random.Random(seed)
     sheet = []
     for key in sorted({r["resume"] for r in req_rows}):
@@ -407,6 +381,7 @@ def build_labeling_sheet(req_rows, per_resume: int = 25, seed: int = 152) -> lis
     return out
 
 
+# Writes rows to a CSV file
 def write_csv(path: Path, rows: list[dict], columns: list[str] | None = None) -> None:
     columns = columns or (list(rows[0].keys()) if rows else [])
     with open(path, "w", newline="", encoding="utf-8") as file:
@@ -415,6 +390,7 @@ def write_csv(path: Path, rows: list[dict], columns: list[str] | None = None) ->
         writer.writerows(rows)
 
 
+# Scores a human-labelled sheet against the system's statuses
 def score_labels(path: Path) -> dict:
     with open(path, newline="", encoding="utf-8") as file:
         rows = [r for r in csv.DictReader(file) if r.get("human_status", "").strip()]
@@ -431,13 +407,14 @@ def score_labels(path: Path) -> dict:
     return metrics
 
 
-# Report
+# Formats a number or percentage for the report
 def _f(value, digits=2, pct=False):
     if value is None:
         return "n/a"
     return f"{value * 100:.0f}%" if pct else f"{value:.{digits}f}"
 
 
+# Turns the evaluation results into a Markdown report
 def render_summary(results: dict) -> str:
     lines = [f"# InternAlign evaluation ({results['generated_at'][:10]})", ""]
     corpus = results["corpus"]
@@ -501,7 +478,7 @@ def render_summary(results: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-# Orchestration
+# Runs the whole evaluation and writes its outputs
 def run_evaluation(args, analyze_fn=None, match_fn=None, log=print) -> dict:
     out_dir = Path(args.out)
     if not out_dir.is_absolute():
@@ -573,6 +550,7 @@ def run_evaluation(args, analyze_fn=None, match_fn=None, log=print) -> dict:
     return results
 
 
+# Parses the command line and runs the evaluation or scoring
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Evaluate the InternAlign analysis modes.")
     sub = parser.add_subparsers(dest="command", required=True)

@@ -1,21 +1,3 @@
-"""
-Fact-backed resume tailoring on top of the RAG gap analysis.
-
-For each clarification answer the student gave ("Have you used Docker?" -> "Yes, I containerised my Flask
-app for a class project") this module proposes ONE resume bullet as {original, suggested, reason}:
-
-  original   the resume line the bullet should replace or extend, copied from the resume (null = add a line)
-  suggested  the new bullet, written only from facts in the resume and the answer
-  reason     one sentence on why it helps for this posting and where the facts come from
-
-Safety rules (the same truthfulness idea as the gap analysis):
-  1. An answer that does not confirm hands-on experience ("I have only basic exposure") gets NO suggestion.
-  2. `original` must really be a line of the resume; otherwise it is dropped (the bullet becomes an addition).
-  3. `suggested` may not contain a number, a tool / proper name, an outcome or praise word, or any other
-     content word that is in none of the resume, the answer and the requirement. If it does, the bullet is
-     replaced by a plain rewrite of the student's own answer.
-  4. Nothing is stored here. The caller decides what to save; the student accepts, edits or rejects.
-"""
 from __future__ import annotations
 
 import re
@@ -29,11 +11,14 @@ NOT_IN_POSTING_MESSAGE = "No suggestion generated because this requirement is no
 MAX_ANSWERS = 12
 MAX_BULLET_CHARS = 300
 
-# Same wording as backend/tailoring.py, so both workflows decide "safe" the same way.
 _NEGATIVE_ANSWER_RE = re.compile(
-    r"\b(?:i\s+)?(?:have\s+(?:not|no)|have\s+basic\s+exposure\s+to|"
-    r"(?:have\s+)?not\s+used|(?:have\s+)?no\s+experience|"
-    r"not\s+used\s+it\s+in\s+a\s+major\s+project)\b",
+    r"^\s*(?:no|nope|nah|none|never|not(?!\s+only))(?![\w\-])"
+    r"|\bhaven['’]?t\b|\bhave\s+(?:not(?!\s+only)|no|never)\b"
+    r"|\b(?:don['’]?t|do\s+not|didn['’]?t|did\s+not)\s+(?:have|know|use|used|work|worked)\b(?!\s+to\b)"
+    r"|\bnever\s+(?:really\s+|actually\s+)?(?:used|worked|tried|done|built|learned|learnt|touched|had)\b"
+    r"|\bnot\s+(?:really\s+)?(?:used|familiar|experienced)\b"
+    r"|\bno\s+(?:[\w\-]+\s+){0,3}experience\b"
+    r"|\bhave\s+basic\s+exposure\s+to\b",
     re.IGNORECASE,
 )
 
@@ -66,20 +51,20 @@ ITEMS (requirement -> the student's answer):
 """
 
 
+# True when the answer confirms experience that can go on a resume
 def is_safe_answer(answer: str) -> bool:
-    """True when the answer confirms experience that can go on a resume."""
     return not _NEGATIVE_ANSWER_RE.search(answer.strip())
 
 
+# One line, no bullet marker, trimmed
 def clean_bullet(text: str) -> str:
-    """One line, no bullet marker, trimmed."""
     text = " ".join(str(text).strip().split())
     text = re.sub(r"^[-*•·]+\s*", "", text)
     return text.rstrip()
 
 
+# Plain rewrite of the student's own answer: drop the first-person opening, keep every fact
 def answer_to_bullet(answer: str) -> str:
-    """Plain rewrite of the student's own answer: drop the first-person opening, keep every fact."""
     text = clean_bullet(answer)
     text = re.sub(r"^(?:yes[,.]?\s*)?(?:i|we)\s+", "", text, flags=re.IGNORECASE)
     text = re.sub(r"^(?:have|has)\s+", "", text, flags=re.IGNORECASE)
@@ -89,7 +74,6 @@ def answer_to_bullet(answer: str) -> str:
     return text[0].upper() + text[1:]
 
 
-# Outcome and praise wording that a student's answer must itself contain before a bullet may use it.
 _CLAIM_RE = re.compile(
     r"\b(?:enhanc\w*|improv\w*|increas\w*|reduc\w*|optimi[sz]\w*|streamlin\w*|boost\w*|accelerat\w*|"
     r"demonstrat\w*|showcas\w*|highlight\w*|strong|excellent|expert\w*|proficien\w*|efficien\w*|"
@@ -97,8 +81,6 @@ _CLAIM_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Small connecting words a bullet may use freely. Every other word after the opening verb has to come from
-# the resume, the answer or the requirement.
 _FREE_WORDS = {
     "that", "this", "with", "from", "into", "onto", "over", "across", "under", "using", "used", "their", "them",
     "they", "than", "then", "also", "both", "each", "while", "which", "where", "when", "within", "through",
@@ -109,6 +91,7 @@ _FREE_WORDS = {
 _TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9+#.\-]*|\d[\d,.]*%?")
 
 
+# Returns the set of lowercase tokens in a text
 def _word_set(text: str) -> set[str]:
     found = set()
     for token in _TOKEN_RE.findall(text):
@@ -116,13 +99,8 @@ def _word_set(text: str) -> set[str]:
     return found
 
 
+# Numbers and tool / proper names in `suggested` that none of the sources contain
 def unsupported_facts(suggested: str, *sources: str) -> list[str]:
-    """Numbers and tool / proper names in `suggested` that none of the sources contain.
-
-    A word counts as a name when it is capitalised in mid-sentence, has a capital after its first letter
-    (TensorFlow, PostgreSQL), is all capitals (AWS), or contains a digit, + or # (C++, S3). The first word of
-    the bullet is the action verb, so it is skipped.
-    """
     known = set()
     for source in sources:
         known |= _word_set(source)
@@ -146,8 +124,6 @@ def unsupported_facts(suggested: str, *sources: str) -> list[str]:
         )
         if name_like and not (index == 0 and token[1:].islower()):
             missing.append(token)
-    # Content words: after the opening verb, every other word must come from the sources (matched on its first
-    # five letters, so "containerized" and "containerizing" count as the same word).
     known_stems = {word[:5] for word in known if len(word) >= 4}
     flagged = {item.lower() for item in missing}
     for index, token in enumerate(tokens):
@@ -160,8 +136,8 @@ def unsupported_facts(suggested: str, *sources: str) -> list[str]:
     return missing
 
 
+# The actual resume line that contains `quote` (ignoring case, bullets and spacing), or None
 def find_resume_line(quote: str, resume_text: str) -> str | None:
-    """The actual resume line that contains `quote` (ignoring case, bullets and spacing), or None."""
     needle = analysis._normalize(quote)
     if len(needle) < 3:
         return None
@@ -173,6 +149,7 @@ def find_resume_line(quote: str, resume_text: str) -> str | None:
     return None
 
 
+# Fills the tailoring prompt with excerpts, resume and answers
 def build_prompt(context: list[dict], resume_text: str, items: list[tuple[str, str]]) -> str:
     excerpts = []
     for hit in context:
@@ -187,8 +164,8 @@ def build_prompt(context: list[dict], resume_text: str, items: list[tuple[str, s
     )
 
 
+# The model's `suggestions` list (code fences and extra prose tolerated)
 def parse_suggestions(reply: str) -> list[dict]:
-    """The model's `suggestions` list (code fences and extra prose tolerated)."""
     import json
 
     start = reply.find("{")
@@ -204,6 +181,7 @@ def parse_suggestions(reply: str) -> list[dict]:
     return [item for item in data["suggestions"] if isinstance(item, dict)]
 
 
+# Builds one suggestion record
 def _entry(requirement, answer, *, original=None, suggested=None, reason="", status, source=None) -> dict:
     return {
         "requirement": requirement,
@@ -217,17 +195,20 @@ def _entry(requirement, answer, *, original=None, suggested=None, reason="", sta
     }
 
 
+# Builds a record that explains why no bullet is offered
 def _no_suggestion(requirement: str, answer: str, reason: str) -> dict:
     return _entry(requirement, answer, reason=reason, status="no_safe_suggestion")
 
 
+# Check one model suggestion against the safety rules; fall back to the student's own words
 def _from_model(requirement: str, answer: str, raw: dict | None, resume_text: str) -> dict:
-    """Check one model suggestion against the safety rules; fall back to the student's own words."""
     fallback_text = answer_to_bullet(answer)
     fallback_reason = (
         "Your answer, reworded as a resume bullet. Nothing was added that you did not say."
     )
-    if raw is None or not clean_bullet(raw.get("suggested", "")):
+    if raw is not None and not clean_bullet(raw.get("suggested", "")):
+        return _no_suggestion(requirement, answer, UNSAFE_MESSAGE)
+    if raw is None:
         source = "answer"
         suggested, reason = fallback_text, fallback_reason
         original = None
@@ -250,18 +231,14 @@ def _from_model(requirement: str, answer: str, raw: dict | None, resume_text: st
                   status="suggested", source=source)
 
 
+# Suggest resume bullets for one posting from the student's clarification answers
 def tailor(resume_text: str, posting_id: str, answers: list[dict], model=None) -> dict:
-    """Suggest resume bullets for one posting from the student's clarification answers.
-
-    `answers` is a list of {"requirement": str, "answer": str}. Raises KeyError for an unknown posting,
-    knowledge_base.IndexNotBuilt, llm.LLMNotConfigured or analysis.AnalysisError (same as analysis.analyze).
-    """
     metadata = knowledge_base.posting_metadata(posting_id)
     if metadata is None:
         raise KeyError(posting_id)
     posting_text = knowledge_base.posting_text(posting_id)
     if model is None and config.PIPELINE == "structured" and config.LLM_PROVIDER == "openai":
-        try:  # the RAG model (GPT-5 mini) also writes the tailoring bullets; without a key the default path reports it
+        try:
             model = llm.openai_model(config.REASONING_MODEL)
         except llm.LLMNotConfigured:
             model = None

@@ -1,13 +1,3 @@
-"""
-Command-line access to the RAG workflow. Run from the project root:
-
-    python ai-workflow/cli.py index
-    python ai-workflow/cli.py extract
-    python ai-workflow/cli.py status
-    python ai-workflow/cli.py search "backend python internship" [--posting-id ID]
-    python ai-workflow/cli.py match --resume path/to/resume.pdf
-    python ai-workflow/cli.py analyze --resume path/to/resume.pdf --posting-id ID
-"""
 import argparse
 import json
 import sys
@@ -17,23 +7,27 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-from internalign_rag import analysis, config, knowledge_base, llm, structured_analysis  # noqa: E402
+from internalign_rag import analysis, config, knowledge_base, llm, structured_analysis
 
 
+# Reads the text of a resume file
 def read_resume(path: str) -> str:
     from backend.resume_parser import extract_resume_text
 
     return extract_resume_text(path)
 
 
+# Builds the vector index from the collected postings
 def command_index(args):
     count = knowledge_base.build_index()
     print(f"Indexed {count} chunks into {config.VECTOR_DB_PATH}")
 
 
+# Runs RoBERTa on every posting and builds the structured vector store
 def command_extract(args):
     from internalign_rag import structured
 
+    # Prints extraction progress every 25 postings
     def show(done, total):
         if done % 25 == 0 or done == total:
             print(f"  {done}/{total}")
@@ -43,6 +37,7 @@ def command_extract(args):
     print(f"Embedded {indexed} structured records -> {config.STRUCTURED_DB_PATH}")
 
 
+# Prints whether the index is built and which models are configured
 def command_status(args):
     built = knowledge_base.index_exists()
     print(f"Index built:     {built}")
@@ -55,6 +50,7 @@ def command_status(args):
     print(f"Structured index built: {knowledge_base.structured_index_exists()}")
 
 
+# Searches the vector index and prints the closest chunks
 def command_search(args):
     hits = knowledge_base.search(args.query, k=args.k, posting_id=args.posting_id)
     for hit in hits:
@@ -63,12 +59,14 @@ def command_search(args):
         print(f"       {preview}")
 
 
+# Ranks postings against a resume and prints the best matches
 def command_match(args):
     queries = analysis.resume_queries(read_resume(args.resume))
     for rank, item in enumerate(knowledge_base.match_postings(queries, top_postings=args.top), 1):
         print(f"{rank:>2}. {item['score']:.3f}  {item['company']} - {item['title']}  [{item['posting_id']}]")
 
 
+# Runs the gap analysis for one posting and prints the result
 def command_analyze(args):
     result = structured_analysis.run(read_resume(args.resume), args.posting_id)
     print(f"{result['company']} - {result['title']}  ({result['model']})")
@@ -81,6 +79,7 @@ def command_analyze(args):
         print(f"Saved to {args.output}")
 
 
+# Parses the command line and runs the chosen command
 def main():
     parser = argparse.ArgumentParser(description="InternAlign RAG workflow")
     commands = parser.add_subparsers(dest="command", required=True)

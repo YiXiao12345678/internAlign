@@ -3,39 +3,41 @@ import Auth from "./Auth";
 import Dashboard from "./Dashboard";
 import { api, session, setUnauthorizedHandler } from "./api";
 
+// Root component: keeps the session and shows the login or the dashboard
 function App() {
   const [token, setToken] = useState(() => session.token());
   const [user, setUser] = useState(() => session.user());
   const [checking, setChecking] = useState(Boolean(session.token()));
 
+  // Clears the saved session
   const logout = useCallback(() => {
     session.clear();
     setToken(null);
     setUser(null);
   }, []);
 
+  // Saves the token and user after logging in
   function handleLogin(data) {
     session.save(data.access_token, data.user);
     setToken(data.access_token);
     setUser(data.user);
   }
 
+  // Deletes the account and logs out
   async function deleteAccount() {
     await api("/account", { method: "DELETE" });
     logout();
   }
 
-  // Any protected request that comes back 401 logs the user out.
   useEffect(() => {
     setUnauthorizedHandler(logout);
   }, [logout]);
 
-  // Confirm a saved token is still valid before showing the dashboard.
   useEffect(() => {
     if (!session.token()) return;
     api("/me")
       .then((freshUser) => setUser(freshUser))
-      .catch(() => {}) // a 401 is already handled by logout(); network errors keep the cached user
+      .catch(() => {})
       .finally(() => setChecking(false));
   }, []);
 

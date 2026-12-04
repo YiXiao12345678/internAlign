@@ -1,44 +1,20 @@
-"""
-Run the fine-tuned DistilBERT extractor on a posting.
-
-    from internalign_rag.ner import NerModel
-    model = NerModel("models/distilbert-ner")
-    for entity in model.extract(posting_text, min_score=0.5):
-        print(entity["label"], entity["text"], entity["score"])
-
-Each entity is {"label", "text", "start", "end", "score"}; start/end are character positions
-in the posting text, and score is the model's average confidence over the span's words.
-
-Prediction repeats what training did (this is why the generic Hugging Face "pipeline" gives
-broken pieces like "Ku" + "##bernetes"):
-  1. cut the text into words and add the section markers (ner_text.prepare),
-  2. cut long postings into overlapping 512-sub-word windows,
-  3. read the model's answer only at the FIRST sub-word of each word,
-  4. join B-/I- tags of neighbouring words into spans.
-"""
 from __future__ import annotations
 
-try:  # works inside the package and when this file is uploaded next to ner_text.py (Colab)
+try:
     from . import ner_text
-except ImportError:  # pragma: no cover
+except ImportError:
     import ner_text
 
 MAX_LEN = 512
 STRIDE = 128
 
-# Responsibilities are whole bullets, but the model often stops early or splits them.
-# If at least SNAP_FRACTION of a bullet's words were tagged RESPONSIBILITY (and it has at least
-# SNAP_MIN_WORDS words), the whole bullet becomes one RESPONSIBILITY span. A long line (a
-# paragraph, more than SNAP_MAX_LINE_WORDS words) is handled one sentence at a time, so a single
-# duty inside a paragraph never stretches over the whole paragraph. The numbers were chosen on the
-# validation split of run 2 (validation F1 0.563 -> 0.627, test 0.556 -> 0.602).
 SNAP_FRACTION = 0.3
 SNAP_MIN_WORDS = 3
 SNAP_MAX_LINE_WORDS = 50
 
 
+# Content-word positions of one line, split into sentences when the line is long
 def _sentence_groups(words, begin, end, max_words):
-    """Content-word positions of one line, split into sentences when the line is long."""
     content = []
     for index in range(begin, end):
         if any_alnum(words[index]):
@@ -59,7 +35,7 @@ def _sentence_groups(words, begin, end, max_words):
                     following = words[look]
                     break
             before = words[current[-1]]
-            if following[:1].isupper() and len(before) > 1:  # "B.S. in" is not a sentence end
+            if following[:1].isupper() and len(before) > 1:
                 groups.append(current)
                 current = []
     if current:
@@ -67,10 +43,9 @@ def _sentence_groups(words, begin, end, max_words):
     return groups
 
 
+# Return new (tags, scores) with mostly-responsibility bullets turned into one whole-bullet span
 def snap_responsibility_lines(words, tags, scores, fraction=SNAP_FRACTION, min_words=SNAP_MIN_WORDS,
                               max_line_words=SNAP_MAX_LINE_WORDS):
-    """Return new (tags, scores) with mostly-responsibility bullets turned into one whole-bullet span.
-    Lines are the stretches between section markers, so this only works for models trained with them."""
     tags = list(tags)
     scores = list(scores)
     starts = []
@@ -106,6 +81,7 @@ def snap_responsibility_lines(words, tags, scores, fraction=SNAP_FRACTION, min_w
     return tags, scores
 
 
+# Checks whether a word has any letter or digit
 def any_alnum(word: str) -> bool:
     for char in word:
         if char.isalnum():
@@ -113,15 +89,12 @@ def any_alnum(word: str) -> bool:
     return False
 
 
+# Join word tags into entities
 def decode_spans(tags: list[str], scores: list[float], offsets: list, text: str) -> list[dict]:
-    """
-    Join word tags into entities. `offsets[i]` is (start, end) or None for a marker word.
-    An I- tag after "O" or after a different label starts a new entity.
-    """
     entities = []
     current = None
     for tag, score, offset in zip(tags, scores, offsets):
-        if offset is None:  # a section marker: never part of an entity
+        if offset is None:
             if current is not None:
                 entities.append(current)
                 current = None
@@ -158,12 +131,12 @@ def decode_spans(tags: list[str], scores: list[float], offsets: list, text: str)
 
 
 class NerModel:
+    # Loads the fine-tuned model and tokenizer from a folder
     def __init__(self, model_dir: str, device: str | None = None):
         import torch
         from transformers import AutoConfig, AutoModelForTokenClassification, AutoTokenizer
 
         self._torch = torch
-        # RoBERTa-style tokenizers need add_prefix_space=True when text is given as a list of words.
         options = {}
         if AutoConfig.from_pretrained(model_dir).model_type in ("roberta", "xlm-roberta", "deberta", "deberta-v2"):
             options["add_prefix_space"] = True
@@ -177,12 +150,11 @@ class NerModel:
         self.id2label = {}
         for key, value in self.model.config.id2label.items():
             self.id2label[int(key)] = value
-        # A model trained without markers must be fed text without markers.
         vocabulary = self.tokenizer.get_vocab()
         self.uses_markers = ner_text.MARKER_WORDS[0] in vocabulary
 
+    # Tag and confidence for every word (first sub-word of each word)
     def word_tags(self, words: list[str]) -> tuple[list[str], list[float]]:
-        """Tag and confidence for every word (first sub-word of each word)."""
         torch = self._torch
         encoded = self.tokenizer(
             words,
@@ -210,7 +182,7 @@ class NerModel:
                     previous = word_id
                     continue
                 previous = word_id
-                if tags[word_id] is None:  # the first window that covers a word decides
+                if tags[word_id] is None:
                     best = int(probabilities[window, position].argmax())
                     tags[word_id] = self.id2label[best]
                     scores[word_id] = float(probabilities[window, position, best])
@@ -219,12 +191,8 @@ class NerModel:
                 tags[index] = "O"
         return tags, scores
 
+    # Returns the entities of a posting above a minimum score, optionally extending responsibilities to the line
     def extract(self, text: str, min_score: float = 0.0, snap_lines: bool = True) -> list[dict]:
-        """
-        Entities found in a posting, dropping any whose confidence is below min_score.
-        snap_lines=True turns mostly-responsibility lines into whole-line spans (needs a model
-        trained with section markers; ignored otherwise).
-        """
         words, offsets = ner_text.prepare(text, markers=self.uses_markers)
         if not words:
             return []

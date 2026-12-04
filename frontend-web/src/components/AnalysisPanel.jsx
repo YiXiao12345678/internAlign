@@ -3,12 +3,13 @@ import { Download, ExternalLink } from "lucide-react";
 import { prettyCompany, STATUS } from "../utils";
 import { api } from "../api";
 import {
-  AI_TAILORING_FALLBACK_NOTICE, answersNeedingAi, canShowTailoring, mergeSuggestions, pipelineSummary,
+  AI_TAILORING_FALLBACK_NOTICE, answersNeedingAi, canShowTailoring, mergeSuggestions, backupNotice,
   tailoringPresentation,
 } from "../tailoring";
 
 const QUESTION_PREVIEW = 4;
 
+// Builds the evidence text of one requirement
 function evidenceText(req) {
   if (req.status === "Supported") {
     const line = req.resume_evidence[0] || "";
@@ -21,6 +22,7 @@ function evidenceText(req) {
   return { note: "No evidence found in your resume." };
 }
 
+// Shows one requirement with its status and quote
 function RequirementRow({ req }) {
   const status = STATUS[req.status];
   const { quote, note } = evidenceText(req);
@@ -37,21 +39,20 @@ function RequirementRow({ req }) {
   );
 }
 
-function EngineToggle({ engine, onChange }) {
-  if (!onChange) return null;
+// Runs the AI analysis again, for example after a fallback
+function AiButton({ engine, onClick }) {
+  if (!onClick) return null;
   return (
     <div className="engine-toggle" role="group" aria-label="Analysis method">
-      <button type="button" className={engine === "rules" ? "active" : ""} onClick={() => onChange("rules")}>
-        Rule-based
-      </button>
-      <button type="button" className={engine === "rag" ? "active" : ""} onClick={() => onChange("rag")}>
-        AI (RAG)
+      <button type="button" className={engine === "rag" ? "active" : ""} onClick={onClick}>
+        AI analysis
       </button>
     </div>
   );
 }
 
-export default function AnalysisPanel({ analysis, loading, error, notice, engine = "rules", onEngineChange }) {
+// Shows the gap analysis, questions and tailoring
+export default function AnalysisPanel({ analysis, loading, error, notice, engine = "rules", onRetryAi }) {
   const [showAllQuestions, setShowAllQuestions] = useState(false);
   const [answers, setAnswers] = useState({});
   const [savingRequirement, setSavingRequirement] = useState("");
@@ -62,10 +63,9 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
   const [tailoringNotice, setTailoringNotice] = useState("");
   const [savingEdit, setSavingEdit] = useState("");
   const [downloading, setDownloading] = useState(false);
-  const toggle = <EngineToggle engine={engine} onChange={onEngineChange} />;
+  const toggle = <AiButton engine={engine} onClick={onRetryAi} />;
 
-  // The saved answers and edits come from /tailoring; the AI writes the bullets for answers the student has
-  // not edited yet (POST /rag/tailoring). If the AI cannot be used, the rule-based drafts stay.
+  // Loads the draft bullets and the AI suggestions
   async function loadTailoring(isCancelled = () => false) {
     if (analysis?.engine !== "rag") {
       setTailoring([]);
@@ -101,6 +101,7 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
   useEffect(() => {
     if (!analysis?.posting_id) return undefined;
     let cancelled = false;
+    // Loads the saved answers
     async function loadAnswers() {
       setAnswerMessage("");
       setAnswerError("");
@@ -121,12 +122,14 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
     };
   }, [analysis?.posting_id, analysis?.engine]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Updates the text of one suggestion
   function updateSuggestion(requirement, value) {
     setTailoring((current) => current.map((item) => (
       item.requirement === requirement ? { ...item, suggested_text: value } : item
     )));
   }
 
+  // Saves the student's edit and accept decision
   async function saveSuggestion(suggestion, accepted) {
     setSavingEdit(suggestion.requirement);
     setTailoringError("");
@@ -149,6 +152,7 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
     }
   }
 
+  // Downloads the tailored DOCX
   async function downloadDocx() {
     setDownloading(true);
     setTailoringError("");
@@ -167,12 +171,14 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
     }
   }
 
+  // Updates one answer field
   function updateAnswer(requirement, value) {
     setAnswers((current) => ({ ...current, [requirement]: value }));
     setAnswerMessage("");
     setAnswerError("");
   }
 
+  // Saves one answer
   async function saveAnswer(question) {
     const answer = (answers[question.requirement] || "").trim();
     if (!answer) {
@@ -188,7 +194,7 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
         json: { requirement: question.requirement, answer },
       });
       setAnswerMessage("Your answer was saved.");
-      loadTailoring(); // the AI drafts a resume bullet from the new answer
+      loadTailoring();
     } catch (err) {
       setAnswerError(err.message);
     } finally {
@@ -225,6 +231,7 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
     <>
       {toggle}
       {notice && <div className="banner banner-warning" role="status">{notice}</div>}
+      {backupNotice(analysis) && <div className="banner banner-warning" role="status">{backupNotice(analysis)}</div>}
       <div className="section-heading">
         <div>
           <span className="section-kicker">ANALYSIS</span>
@@ -251,13 +258,8 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
             </div>
           </div>
           <h3>{analysis.score_label}</h3>
-          <p className="engine-note">Analysis mode: {analysis.engine === "rag" ? "AI (RAG)" : "Rule-based"}.</p>
-          {analysis.engine === "rag" && (
-            <p className="engine-note">
-              {pipelineSummary(analysis)}
-              {analysis.unverified_quotes_removed > 0 &&
-                ` ${analysis.unverified_quotes_removed} quote(s) not found in your resume were discarded.`}
-            </p>
+          {analysis.engine === "rag" && analysis.unverified_quotes_removed > 0 && (
+            <p className="engine-note">{analysis.unverified_quotes_removed} quote(s) not found in your resume were discarded.</p>
           )}
           {analysis.note ? (
             <p>{analysis.note}</p>
@@ -392,7 +394,7 @@ export default function AnalysisPanel({ analysis, loading, error, notice, engine
       )}
       {!canShowTailoring(analysis) && (
         <p className="engine-note" role="status">
-          AI-generated tailoring suggestions will appear when AI (RAG) mode is available.
+          AI-generated tailoring suggestions will appear when AI analysis is available.
         </p>
       )}
     </>

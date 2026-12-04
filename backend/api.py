@@ -1,19 +1,3 @@
-"""
-InternAlign API.  Run from the project root with:
-
-    uvicorn backend.api:app --reload
-
-Routes
-------
-POST /signup, /login, GET /me           accounts (backend/auth_api.py)
-GET  /health                            liveness check
-GET  /postings                          list/search internship postings
-GET  /postings/{id}                     one posting, fully parsed
-POST /resume                            upload a resume (PDF/DOCX/TXT); replaces the active one
-GET  /resume                            the active resume's metadata + detected skills
-GET  /matches                           postings ranked by fit with the active resume
-GET  /analysis/{posting_id}             gap analysis for one posting
-"""
 from __future__ import annotations
 
 import re
@@ -52,17 +36,19 @@ app.add_middleware(
 app.include_router(auth_router)
 
 
+# Reports that the API is running and how many postings are loaded
 @app.get("/health")
 def health():
     return {"status": "ok", "postings_loaded": len(load_postings())}
 
 
+# Returns a welcome message
 @app.get("/")
 def root():
     return {"message": "InternAlign API is running"}
 
 
-# Postings
+# Lists postings, optionally filtered by a search term
 @app.get("/postings")
 def list_postings(
     q: str = Query("", description="Search company, title, location or skill"),
@@ -81,6 +67,7 @@ def list_postings(
     return {"total": len(results), "postings": results[:limit]}
 
 
+# Returns one posting
 @app.get("/postings/{posting_id:path}")
 def read_posting(posting_id: str, _user: User = Depends(get_current_user)):
     posting = get_posting(posting_id)
@@ -89,7 +76,7 @@ def read_posting(posting_id: str, _user: User = Depends(get_current_user)):
     return posting
 
 
-# Resume
+# Returns the user's most recent resume
 def _active_resume(db: Session, user: User) -> Resume | None:
     return (
         db.query(Resume)
@@ -99,6 +86,7 @@ def _active_resume(db: Session, user: User) -> Resume | None:
     )
 
 
+# Formats a resume for the API response
 def _resume_payload(resume: Resume) -> dict:
     sections = split_sections(resume.text)
     return {
@@ -111,6 +99,7 @@ def _resume_payload(resume: Resume) -> dict:
     }
 
 
+# Returns the user's resume or reports that none exists
 def _require_resume(db: Session, user: User) -> Resume:
     resume = _active_resume(db, user)
     if not resume:
@@ -118,6 +107,7 @@ def _require_resume(db: Session, user: User) -> Resume:
     return resume
 
 
+# Checks, saves and parses an uploaded resume
 @app.post("/resume", status_code=201)
 async def upload_resume(
     file: UploadFile = File(...),
@@ -134,7 +124,6 @@ async def upload_resume(
     except ResumeParseError as error:
         raise HTTPException(status_code=422, detail=str(error))
 
-    # Keep the untouched original on disk. The stored name is generated, never the user's.
     suffix = re.sub(r"[^a-z0-9.]", "", filename.lower().rsplit(".", 1)[-1] if "." in filename else "")
     user_dir = config.UPLOAD_DIR / str(user.id)
     user_dir.mkdir(parents=True, exist_ok=True)
@@ -147,18 +136,19 @@ async def upload_resume(
         db.commit()
     except Exception:
         db.rollback()
-        stored_path.unlink(missing_ok=True)  # no row points at this file, so don't keep it
+        stored_path.unlink(missing_ok=True)
         raise
     db.refresh(resume)
     return _resume_payload(resume)
 
 
+# Returns the user's current resume
 @app.get("/resume")
 def read_resume(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return _resume_payload(_require_resume(db, user))
 
 
-# Matching
+# Ranks all postings against the resume with the rule-based analysis
 @app.get("/matches")
 def matches(
     limit: int = Query(50, ge=1, le=200),
@@ -188,6 +178,7 @@ def matches(
     }
 
 
+# Returns the rule-based analysis of one posting
 @app.get("/analysis/{posting_id:path}")
 def analysis(posting_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     resume = _require_resume(db, user)
@@ -197,13 +188,11 @@ def analysis(posting_id: str, user: User = Depends(get_current_user), db: Sessio
     return {**analyze_posting(posting, resume.text), "engine": "rules"}
 
 
-# --------------------------------------------------------------------------
-# Clarification answers
-# --------------------------------------------------------------------------
 class ClarificationAnswerRequest(BaseModel):
     requirement: str = Field(min_length=1, max_length=100)
     answer: str = Field(min_length=1, max_length=2000)
 
+    # Trims a field and rejects empty text
     @field_validator("requirement", "answer")
     @classmethod
     def _clean_text(cls, value: str) -> str:
@@ -213,20 +202,19 @@ class ClarificationAnswerRequest(BaseModel):
         return value
 
 
+# Checks that a requirement named by the AI really appears in the posting text
 def _requirement_in_posting_text(requirement: str, posting: dict) -> bool:
-    """AI (RAG) analyses name requirements in the posting's own words ("Python", "Communication skills"),
-    which differ from the rule-based skill ids ("python"). Accept those too when the posting text really
-    states them. The parsed postings carry no full text, so it comes from the RAG index."""
     try:
         from internalign_rag import knowledge_base
         from internalign_rag.analysis import is_in_posting
 
         text = knowledge_base.posting_text(posting.get("id", ""))
-    except Exception:  # RAG folder / packages missing, or the index is not built
+    except Exception:
         return False
     return bool(text) and is_in_posting(requirement, text)
 
 
+# Formats a saved answer for the API response
 def _clarification_payload(answer: ClarificationAnswer) -> dict:
     return {
         "requirement": answer.requirement,
@@ -235,6 +223,7 @@ def _clarification_payload(answer: ClarificationAnswer) -> dict:
     }
 
 
+# Returns the user's saved answers for a posting
 @app.get("/clarifications/{posting_id:path}")
 def read_clarification_answers(
     posting_id: str,
@@ -255,6 +244,7 @@ def read_clarification_answers(
     return {"posting_id": posting_id, "answers": [_clarification_payload(answer) for answer in answers]}
 
 
+# Saves or updates the user's answer to a question
 @app.post("/clarifications/{posting_id:path}")
 def save_clarification_answer(
     posting_id: str,
@@ -297,14 +287,12 @@ def save_clarification_answer(
     return _clarification_payload(answer)
 
 
-# --------------------------------------------------------------------------
-# Fact-backed tailoring drafts
-# --------------------------------------------------------------------------
 class TailoringEditRequest(BaseModel):
     requirement: str = Field(min_length=1, max_length=100)
     text: str = Field(min_length=1, max_length=2000)
     accepted: bool = False
 
+    # Trims a field and rejects empty text
     @field_validator("requirement", "text")
     @classmethod
     def _clean_text(cls, value: str) -> str:
@@ -314,6 +302,7 @@ class TailoringEditRequest(BaseModel):
         return value
 
 
+# Formats a saved tailoring edit for the API response
 def _tailoring_payload(edit: TailoringEdit) -> dict:
     return {
         "requirement": edit.requirement,
@@ -323,6 +312,7 @@ def _tailoring_payload(edit: TailoringEdit) -> dict:
     }
 
 
+# Downloads a new DOCX with the accepted bullets added
 @app.get("/tailoring/{posting_id:path}/export.docx")
 def export_tailoring_docx(
     posting_id: str,
@@ -373,6 +363,7 @@ def export_tailoring_docx(
     )
 
 
+# Returns draft bullets built from the saved answers
 @app.get("/tailoring/{posting_id:path}")
 def read_tailoring_draft(
     posting_id: str,
@@ -410,6 +401,7 @@ def read_tailoring_draft(
     return {"posting_id": posting_id, "suggestions": suggestions}
 
 
+# Saves the student's edit and accept decision for a bullet
 @app.post("/tailoring/{posting_id:path}")
 def save_tailoring_edit(
     posting_id: str,
@@ -462,18 +454,17 @@ def save_tailoring_edit(
     return _tailoring_payload(edit)
 
 
-# --------------------------------------------------------------------------
-# RAG workflow (ai-workflow/): /rag/status, /rag/matches, /rag/analysis/{posting_id}
-# Optional: the rest of the API keeps working if the folder or its packages are missing.
+# Returns the resume text used by the AI routes
 def _rag_resume_text(user: User, db: Session, resume_id: int | None = None) -> str:
     if resume_id is None:
         return _require_resume(db, user).text
     resume = db.query(Resume).filter(Resume.id == resume_id, Resume.user_id == user.id).first()
-    if not resume:  # someone else's resume looks exactly like a missing one
+    if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
     return resume.text
 
 
+# Returns the saved answers used by AI tailoring
 def _rag_saved_answers(user: User, db: Session, posting_id: str) -> list[dict]:
     rows = (
         db.query(ClarificationAnswer)

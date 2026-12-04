@@ -1,17 +1,3 @@
-"""
-Resume gap analysis (Component 2, rule-based baseline) and job ranking (Component 3).
-
-For every skill a posting asks for, we decide whether the resume:
-  * "Supported"           - mentions the skill directly
-  * "Partially supported" - mentions a closely related skill (e.g. PyTorch for machine learning)
-  * "Not found"           - has no evidence
-
-Nothing is invented: evidence is always an exact line from the resume, and
-every gap becomes a clarification question for the user. Only answers the
-user confirms may later be used to rewrite the resume.
-
-This is the baseline the GPT-4o + RAG pipeline will be compared against.
-"""
 from __future__ import annotations
 
 import argparse
@@ -26,16 +12,14 @@ SUPPORTED = "Supported"
 PARTIAL = "Partially supported"
 NOT_FOUND = "Not found"
 
-# How much each requirement counts toward the score.
 IMPORTANCE_WEIGHT = {"required": 1.0, "preferred": 0.5}
 STATUS_CREDIT = {SUPPORTED: 1.0, PARTIAL: 0.5, NOT_FOUND: 0.0}
 
-# Sections where a skill is merely listed vs. shown in use.
 _LIST_SECTIONS = {"skills", "education", "header", "summary"}
 
 
+# (section, line) pairs for every non-empty resume line
 def _resume_lines(resume_text: str) -> list[tuple[str, str]]:
-    """(section, line) pairs for every non-empty resume line."""
     return [
         (section, line)
         for section, lines in split_sections(resume_text).items()
@@ -43,24 +27,25 @@ def _resume_lines(resume_text: str) -> list[tuple[str, str]]:
     ]
 
 
+# Resume lines that mention `skill`, strongest evidence first
 def find_evidence(skill: str, resume_text: str, limit: int = 3) -> list[dict]:
-    """Resume lines that mention `skill`, strongest evidence first."""
     hits = [
         {"line": line, "section": section}
         for section, line in _resume_lines(resume_text)
         if mentions(skill, line)
     ]
-    # Lines from experience/projects show the skill in use, so list them first.
     hits.sort(key=lambda hit: hit["section"] in _LIST_SECTIONS)
     return hits[:limit]
 
 
+# Says whether evidence is only listed or actually demonstrated
 def _evidence_type(evidence: list[dict]) -> str | None:
     if not evidence:
         return None
     return "listed" if all(h["section"] in _LIST_SECTIONS for h in evidence) else "demonstrated"
 
 
+# Builds the follow-up question for a gap
 def _clarification(skill: str, status: str, evidence_type: str | None, related_found: str | None) -> dict | None:
     name = label(skill)
     if status == NOT_FOUND:
@@ -91,8 +76,8 @@ def _clarification(skill: str, status: str, evidence_type: str | None, related_f
     return None
 
 
+# Compare one posting skill against the resume
 def analyze_skill(skill: str, resume_text: str, importance: str = "required") -> dict:
-    """Compare one posting skill against the resume."""
     evidence = find_evidence(skill, resume_text)
     related_found = None
 
@@ -117,12 +102,13 @@ def analyze_skill(skill: str, resume_text: str, importance: str = "required") ->
         "status": status,
         "evidence_type": evidence_type,
         "related_skill": related_found,
-        "resume_evidence": [hit["line"] for hit in evidence],  # kept for backwards compatibility
+        "resume_evidence": [hit["line"] for hit in evidence],
         "evidence": evidence,
         "clarification": clarification,
     }
 
 
+# Computes the weighted match score
 def _score(results: list[dict]) -> int | None:
     total = sum(IMPORTANCE_WEIGHT[r["importance"]] for r in results)
     if not total:
@@ -131,6 +117,7 @@ def _score(results: list[dict]) -> int | None:
     return round(100 * earned / total)
 
 
+# Turns a score into a short label
 def score_label(score: int | None) -> str:
     if score is None:
         return "Not enough detail"
@@ -143,15 +130,15 @@ def score_label(score: int | None) -> str:
     return "Stretch"
 
 
+# Compares every skill of one posting with the resume
 def analyze_posting(posting: dict, resume_text: str) -> dict:
     required = posting.get("required_skills")
     preferred = posting.get("preferred_skills", [])
-    if required is None:  # postings parsed by the first version of the parser
+    if required is None:
         required, preferred = posting.get("skills_mentioned", []), []
 
     results = [analyze_skill(s, resume_text, "required") for s in required]
     results += [analyze_skill(s, resume_text, "preferred") for s in preferred]
-    # Biggest gaps first so the UI leads with what matters.
     order = {NOT_FOUND: 0, PARTIAL: 1, SUPPORTED: 2}
     results.sort(key=lambda r: (r["importance"] != "required", order[r["status"]], r["requirement"]))
 
@@ -175,14 +162,14 @@ def analyze_posting(posting: dict, resume_text: str) -> dict:
     }
 
 
+# Analyze every posting and order them from best to worst fit
 def rank_postings(postings: list[dict], resume_text: str) -> list[dict]:
-    """Analyze every posting and order them from best to worst fit."""
     analyses = [analyze_posting(p, resume_text) for p in postings]
-    # Postings without a score sort last.
     analyses.sort(key=lambda a: (a["score"] is None, -(a["score"] or 0), a["company"]))
     return analyses
 
 
+# Runs the rule-based gap analysis from the command line
 def main():
     parser = argparse.ArgumentParser(description="Compare a resume with parsed job postings.")
     parser.add_argument("--resume", required=True, help="Path to the resume (PDF, DOCX or TXT)")

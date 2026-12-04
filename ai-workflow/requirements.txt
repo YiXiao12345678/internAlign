@@ -1,6 +1,6 @@
 # RAG workflow (ai-workflow/). Install on top of the main requirements:
 #   pip install -r requirements.txt -r ai-workflow/requirements.txt
-# sentence-transformers pulls in PyTorch, so the first install is large.
+# sentence-transformers pulls in PyTorch, so the first install is large
 langchain-core==1.6.12
 langchain-text-splitters==1.1.3
 langchain-community==0.4.2

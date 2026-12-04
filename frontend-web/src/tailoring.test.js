@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  answersNeedingAi, canShowTailoring, mergeSuggestions, pipelineSummary, shouldFallBackToRules,
+  answersNeedingAi, canShowTailoring, mergeSuggestions, backupNotice, AI_BACKUP_NOTICE, shouldFallBackToRules,
   tailoringPresentation,
   UNSAFE_TAILORING_MESSAGE,
 } from "./tailoring.js";
@@ -77,25 +77,29 @@ describe("AI first, rule-based as the fallback", () => {
   });
 });
 
-describe("pipeline summary", () => {
-  const structured = { engine: "rag", model: "x", pipeline: { name: "structured", judge_model: "gpt-5-nano",
-    rag_model: "gpt-5-mini", judge: { status: "checked", relabelled: 2 } } };
+describe("backup model notice", () => {
+  it("speaks up only when the backup model was used", () => {
+    const direct = { engine: "rag", pipeline: { name: "direct", fallback_reason: "model missing" } };
+    assert.equal(backupNotice(direct), AI_BACKUP_NOTICE);
+    assert.equal(backupNotice({ engine: "rag", pipeline: { name: "structured" } }), "");
+    assert.equal(backupNotice({ engine: "rules" }), "");
+  });
+});
 
-  it("names the three stages of the structured pipeline", () => {
-    assert.equal(
-      pipelineSummary(structured),
-      "The fine-tuned RoBERTa read the posting, gpt-5-nano checked it (2 required/preferred corrections), and gpt-5-mini compared it with your resume.",
+describe("negative answers", () => {
+  it("blocks the ways of saying no", () => {
+    for (const answer of ["No", "I haven't used Docker.", "I don\u2019t have any Docker experience", "Never used it"]) {
+      assert.equal(tailoringPresentation({ answer, suggested_text: "- x", safe: true }).safe, false, answer);
+    }
+    assert.equal(tailoringPresentation({ answer: "I built a no-code tool.", suggested_text: "- x", safe: true }).safe, true);
+  });
+
+  it("does not replace an AI refusal with the rule-based draft", () => {
+    const [item] = mergeSuggestions(
+      [{ requirement: "Docker", answer: "Maybe someday.", suggested_text: "- Maybe someday", safe: true, updated_at: null }],
+      { suggestions: [{ requirement: "Docker", status: "no_safe_suggestion", suggested: null, reason: UNSAFE_TAILORING_MESSAGE }] },
     );
-  });
-
-  it("says so when the judge could not check", () => {
-    const skipped = { ...structured, pipeline: { ...structured.pipeline, judge: { status: "skipped" } } };
-    assert.match(pipelineSummary(skipped), /gpt-5-nano could not check it/);
-  });
-
-  it("describes the fallback pipeline and the rule-based engine", () => {
-    const direct = { engine: "rag", model: "gpt-4o-mini-2024", pipeline: { name: "direct", fallback_reason: "model missing" } };
-    assert.equal(pipelineSummary(direct), "gpt-4o-mini-2024 read the whole posting. The fine-tuned extractor was unavailable.");
-    assert.equal(pipelineSummary({ engine: "rules" }), "");
+    assert.equal(item.safe, false);
+    assert.equal(item.suggested_text, UNSAFE_TAILORING_MESSAGE);
   });
 });

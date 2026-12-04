@@ -1,6 +1,7 @@
 import { ArrowRight, ExternalLink, MapPin } from "lucide-react";
 import { prettyCompany } from "../utils";
 
+// Shows a titled list of skills
 function SkillList({ title, skills }) {
   if (!skills?.length) return null;
   return (
@@ -13,6 +14,7 @@ function SkillList({ title, skills }) {
   );
 }
 
+// Shows a titled list of lines
 function TextList({ title, lines }) {
   if (!lines?.length) return null;
   return (
@@ -25,6 +27,7 @@ function TextList({ title, lines }) {
   );
 }
 
+// Shows the details of one posting
 export default function PostingDetail({ posting, hasResume, onAnalyze, loading }) {
   if (loading) return <div className="panel-state">Loading posting details…</div>;
   if (!posting) return <div className="panel-state">Select a posting to see its details.</div>;

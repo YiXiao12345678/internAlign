@@ -760,9 +760,6 @@ button {
     padding: 20px;
   }
 }
-/* ------------------------------------------------------------------ */
-/* Shared UI added for the live dashboard                              */
-/* ------------------------------------------------------------------ */
 .page-loading,
 .panel-state {
   display: grid;
@@ -1234,9 +1231,6 @@ button {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Login / sign up (these classes were used by Auth.jsx but unstyled)  */
-/* ------------------------------------------------------------------ */
 .auth-page {
   display: grid;
   min-height: 100vh;
@@ -1458,7 +1452,6 @@ button {
   outline-offset: 2px;
 }
 
-/* Analysis method switch (rule-based vs. RAG) */
 .engine-toggle {
   display: inline-flex;
   gap: 4px;

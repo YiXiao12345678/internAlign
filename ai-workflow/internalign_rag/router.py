@@ -1,10 +1,3 @@
-"""
-FastAPI routes for the RAG workflow.
-
-The router is built from three pieces supplied by the main API (auth, database
-session and a way to read the signed-in user's resume text), so this package
-never imports from backend/ and can be tested on its own.
-"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -19,6 +12,7 @@ class AnswerIn(BaseModel):
     requirement: str = Field(min_length=1, max_length=100)
     answer: str = Field(min_length=1, max_length=2000)
 
+    # Trims a request field and rejects empty text
     @field_validator("requirement", "answer")
     @classmethod
     def _clean(cls, value: str) -> str:
@@ -29,23 +23,15 @@ class AnswerIn(BaseModel):
 
 
 class TailorRequest(BaseModel):
-    """Both fields are optional: the active resume and the saved clarification answers are the defaults."""
-
     resume_id: int | None = None
     answers: list[AnswerIn] | None = Field(default=None, max_length=tailoring.MAX_ANSWERS)
 
 
+# `load_resume_text(user, db)` must return the active resume's text or raise HTTPException
 def build_router(auth_dependency, db_dependency, load_resume_text, load_saved_answers=None) -> APIRouter:
-    """`load_resume_text(user, db)` must return the active resume's text or raise HTTPException.
-
-    Tailoring extras (both optional):
-      * `load_resume_text(user, db, resume_id)` is called when the request names a resume_id; it must
-        raise HTTPException(404) for a resume that is not the user's.
-      * `load_saved_answers(user, db, posting_id)` returns [{"requirement", "answer"}, ...]; it is used
-        when the request carries no answers.
-    """
     router = APIRouter(prefix="/rag", tags=["rag"])
 
+    # Reports whether the index and model are ready
     @router.get("/status")
     def rag_status(_user=Depends(auth_dependency)):
         built = knowledge_base.index_exists()
@@ -62,6 +48,7 @@ def build_router(auth_dependency, db_dependency, load_resume_text, load_saved_an
             "structured_index_built": knowledge_base.structured_index_exists(),
         }
 
+    # Returns the AI gap analysis for one posting
     @router.get("/analysis/{posting_id:path}")
     def rag_analysis(
         posting_id: str,
@@ -82,9 +69,9 @@ def build_router(auth_dependency, db_dependency, load_resume_text, load_saved_an
         except Exception as error:
             raise HTTPException(status_code=502, detail=f"The language model request failed: {error}")
 
+    # Component 1's output for one posting: the eight structured fields from the fine-tuned model
     @router.get("/structured/{posting_id:path}")
     def rag_structured(posting_id: str, _user=Depends(auth_dependency)):
-        """Component 1's output for one posting: the eight structured fields from the fine-tuned model."""
         try:
             return {"posting_id": posting_id, "extractor": structured.model_tag(),
                     "structured": structured.structured_for(posting_id)}
@@ -93,6 +80,7 @@ def build_router(auth_dependency, db_dependency, load_resume_text, load_saved_an
         except structured.NerNotAvailable as error:
             raise HTTPException(status_code=503, detail=str(error))
 
+    # Returns AI-written bullet suggestions for the student's answers
     @router.post("/tailoring/{posting_id:path}")
     def rag_tailoring(
         posting_id: str,
@@ -124,6 +112,7 @@ def build_router(auth_dependency, db_dependency, load_resume_text, load_saved_an
         except Exception as error:
             raise HTTPException(status_code=502, detail=f"The language model request failed: {error}")
 
+    # Returns postings ranked by vector similarity to the resume
     @router.get("/matches")
     def rag_matches(
         limit: int = Query(10, ge=1, le=50),
